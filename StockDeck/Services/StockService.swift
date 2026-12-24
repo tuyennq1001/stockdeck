@@ -3669,8 +3669,19 @@ class StockService: ObservableObject {
         if Self.isJapaneseMutualFund(symbol) || Self.isJapaneseStock(symbol) || Self.containsJapaneseCharacters(symbol) {
             return "JPY"
         }
-        if let quote = quotes[symbol], !quote.currency.isEmpty {
+        let upper = symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if let quote = quotes[symbol] ?? quotes[upper], !quote.currency.isEmpty {
             return quote.currency.uppercased()
+        }
+        if upper.hasSuffix(".HK") { return "HKD" }
+        if upper.hasSuffix(".L") { return "GBP" }
+        if upper.hasSuffix(".TO") || upper.hasSuffix(".V") { return "CAD" }
+        if upper.hasSuffix(".AX") { return "AUD" }
+        if upper.hasSuffix(".SI") { return "SGD" }
+        if upper.hasSuffix(".KS") || upper.hasSuffix(".KQ") { return "KRW" }
+        if upper.hasSuffix(".SW") { return "CHF" }
+        if upper.hasSuffix(".DE") || upper.hasSuffix(".PA") || upper.hasSuffix(".AS") || upper.hasSuffix(".MI") || upper.hasSuffix(".MC") {
+            return "EUR"
         }
         return "USD"
     }
