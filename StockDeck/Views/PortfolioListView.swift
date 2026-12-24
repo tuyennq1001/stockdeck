@@ -71,6 +71,7 @@ struct PortfolioListView: View {
     @State private var targetSymbol: TargetSheetItem? = nil
     @State private var alertTarget: TargetSheetItem? = nil
     @State private var targetCloseHolding: PortfolioOverview.TargetCloseHolding? = nil
+    @State private var targetMovePosition: TargetMovePosition? = nil
     @State private var isSyncingBinance = false
     @State private var syncError: String? = nil
 
@@ -489,6 +490,17 @@ struct PortfolioListView: View {
             .environmentObject(storageService)
             .environmentObject(stockService)
         }
+        .sheet(item: $targetMovePosition) { target in
+            MovePositionSheet(
+                portfolioId: target.portfolioId,
+                symbol: target.symbol,
+                quote: target.quote,
+                onDismiss: { targetMovePosition = nil },
+                onMoved: { viewModel.recomputeAll() }
+            )
+            .environmentObject(storageService)
+            .environmentObject(stockService)
+        }
         .overlay {
             if let item = targetSymbol {
                 ZStack {
@@ -784,8 +796,28 @@ struct PortfolioListView: View {
         let modifiableHoldings = (viewModel.groupedHoldings[symbol] ?? []).filter { vh in
             !(storageService.portfolios.first(where: { $0.id == vh.portfolioId })?.isReadOnly ?? false)
         }
+        let canMoveFromSelectedPortfolio: Bool = {
+            guard let srcId = selectedPortfolioId,
+                  let src = storageService.portfolios.first(where: { $0.id == srcId }),
+                  !src.isReadOnly,
+                  !modifiableHoldings.isEmpty
+            else { return false }
+            return storageService.portfolios.contains { !$0.isReadOnly && $0.id != srcId }
+        }()
         if !modifiableHoldings.isEmpty {
             Divider()
+            if canMoveFromSelectedPortfolio, let srcId = selectedPortfolioId {
+                Button {
+                    targetMovePosition = TargetMovePosition(
+                        portfolioId: srcId,
+                        symbol: symbol,
+                        quote: modifiableHoldings.first?.quote ?? stockService.quotes[symbol]
+                    )
+                } label: {
+                    Label("Move Position to Portfolio…", systemImage: "arrow.right.arrow.left")
+                }
+                Divider()
+            }
             if modifiableHoldings.count == 1, let first = modifiableHoldings.first {
                 Button {
                     targetCloseHolding = PortfolioOverview.TargetCloseHolding(

@@ -238,6 +238,7 @@ struct PortfolioOverview: View {
     @State private var activeCurrentPage: Int = 1
     @State private var activePageSize: Int = 10
     @State private var targetCloseHolding: TargetCloseHolding? = nil
+    @State private var targetMovePosition: TargetMovePosition? = nil
     @State private var sortColumn: PositionSortColumn = .weight
     @State private var sortAscending: Bool = false
     @State private var showColumnCustomizer = false
@@ -595,6 +596,17 @@ struct PortfolioOverview: View {
                     targetCloseHolding = nil
                     viewModel.recomputeAll()
                 }
+            )
+            .environmentObject(storageService)
+            .environmentObject(stockService)
+        }
+        .sheet(item: $targetMovePosition) { target in
+            MovePositionSheet(
+                portfolioId: target.portfolioId,
+                symbol: target.symbol,
+                quote: target.quote,
+                onDismiss: { targetMovePosition = nil },
+                onMoved: { viewModel.recomputeAll() }
             )
             .environmentObject(storageService)
             .environmentObject(stockService)
@@ -1298,6 +1310,10 @@ struct PortfolioOverview: View {
 
                                     let isPortReadOnly = storageService.portfolios.first(where: { $0.id == first.portfolioId })?.isReadOnly ?? false
                                     let canModify = group.count == 1 && !isPortReadOnly
+                                    let canMovePosition: Bool = {
+                                        guard let srcId = scopePortfolioId, !isPortReadOnly else { return false }
+                                        return storageService.portfolios.contains { !$0.isReadOnly && $0.id != srcId }
+                                    }()
                                     let rowView = NavigationLink(value: first.id) {
                                         PositionSummaryRow(
                                             position: index + 1,
@@ -1318,21 +1334,37 @@ struct PortfolioOverview: View {
                                     .buttonStyle(.plain)
                                     .help("View \(sym) details")
 
-                                    if canModify {
+                                    if canModify || canMovePosition {
                                         rowView.contextMenu {
-                                            Button {
-                                                targetCloseHolding = TargetCloseHolding(
-                                                    portfolioId: first.portfolioId,
-                                                    holding: first.holding,
-                                                    quote: first.quote
-                                                )
-                                            } label: {
-                                                Label("Sell / Close Position…", systemImage: "arrow.down.right.circle")
+                                            if canMovePosition, let srcId = scopePortfolioId {
+                                                Button {
+                                                    targetMovePosition = TargetMovePosition(
+                                                        portfolioId: srcId,
+                                                        symbol: first.holding.symbol,
+                                                        quote: first.quote
+                                                    )
+                                                } label: {
+                                                    Label("Move Position to Portfolio…", systemImage: "arrow.right.arrow.left")
+                                                }
+                                                if canModify {
+                                                    Divider()
+                                                }
                                             }
-                                            Button { editHoldingAction.perform(first.portfolioId, first.holding) } label: { Label("Edit", systemImage: "pencil") }
-                                            Button(role: .destructive) {
-                                                confirmDeleteHolding = (first.holding, first.portfolioId)
-                                            } label: { Label("Delete", systemImage: "trash") }
+                                            if canModify {
+                                                Button {
+                                                    targetCloseHolding = TargetCloseHolding(
+                                                        portfolioId: first.portfolioId,
+                                                        holding: first.holding,
+                                                        quote: first.quote
+                                                    )
+                                                } label: {
+                                                    Label("Sell / Close Position…", systemImage: "arrow.down.right.circle")
+                                                }
+                                                Button { editHoldingAction.perform(first.portfolioId, first.holding) } label: { Label("Edit", systemImage: "pencil") }
+                                                Button(role: .destructive) {
+                                                    confirmDeleteHolding = (first.holding, first.portfolioId)
+                                                } label: { Label("Delete", systemImage: "trash") }
+                                            }
                                         }
                                     } else {
                                         rowView

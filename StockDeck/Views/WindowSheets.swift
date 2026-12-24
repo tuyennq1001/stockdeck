@@ -531,6 +531,305 @@ struct HoldingFormSheet: View {
     }
 }
 
+// MARK: - Move position
+
+struct TargetMovePosition: Identifiable {
+    let id = UUID()
+    let portfolioId: UUID
+    let symbol: String
+    let quote: StockQuote?
+}
+
+/// Moves every active lot of a symbol from one editable portfolio to another,
+/// keeping each purchase lot separate and recording one TRANSFER_OUT /
+/// TRANSFER_IN transaction pair at the regular-session close price.
+struct MovePositionSheet: View {
+    @EnvironmentObject var storageService: StorageService
+    @EnvironmentObject var stockService: StockService
+
+    let portfolioId: UUID
+    let symbol: String
+    let quote: StockQuote?
+    let onDismiss: () -> Void
+    var onMoved: (() -> Void)? = nil
+
+    @State private var selectedDestinationId: UUID? = nil
+
+    private var canonicalSymbol: String {
+        StockService.canonicalSymbol(for: symbol)
+    }
+
+    private var liveQuote: StockQuote? {
+        stockService.quotes[symbol]
+            ?? stockService.quotes[symbol.uppercased()]
+            ?? quote
+    }
+
+    private var sourcePortfolio: Portfolio? {
+        storageService.portfolios.first { $0.id == portfolioId }
+    }
+
+    private var destinationPortfolios: [Portfolio] {
+        storageService.portfolios.filter { !$0.isReadOnly && $0.id != portfolioId }
+    }
+
+    private var targetPortfolio: Portfolio? {
+        guard let destId = selectedDestinationId else { return nil }
+        return storageService.portfolios.first { $0.id == destId }
+    }
+
+    private var lotsToMove: [Holding] {
+        (sourcePortfolio?.holdings ?? []).filter {
+            StockService.canonicalSymbol(for: $0.symbol) == canonicalSymbol
+        }
+    }
+
+    private var totalQty: Double {
+        HoldingLotAggregation.totalQuantity(lotsToMove)
+    }
+
+    private var regularSessionClosePrice: Double? {
+        guard let p = liveQuote?.price, p.isFinite, p > 0 else { return nil }
+        return p
+    }
+
+    private var fallbackAvgPrice: Double? {
+        let weighted = HoldingLotAggregation.weightedAveragePrice(lotsToMove)
+        return (weighted.isFinite && weighted > 0) ? weighted : nil
+    }
+
+    private var transferPrice: Double {
+        regularSessionClosePrice ?? fallbackAvgPrice ?? 0
+    }
+
+    private var isUsingFallbackPrice: Bool {
+        regularSessionClosePrice == nil
+    }
+
+    private var quoteCurrency: String {
+        liveQuote?.currency ?? StockService.detectedCurrency(for: symbol)
+    }
+
+    private var priceSymbol: String {
+        StorageService.isIndex(symbol: symbol, type: storageService.type(for: symbol))
+            ? ""
+            : StorageService.currencySymbol(for: quoteCurrency)
+    }
+
+    private var destinationAlreadyHasSymbol: Bool {
+        guard let target = targetPortfolio else { return false }
+        return target.holdings.contains {
+            StockService.canonicalSymbol(for: $0.symbol) == canonicalSymbol
+        }
+    }
+
+    private var sourceHasEmptyTxWithRemainingHoldings: Bool {
+        guard let src = sourcePortfolio, src.transactions.isEmpty else { return false }
+        let remaining = src.holdings.filter {
+            StockService.canonicalSymbol(for: $0.symbol) != canonicalSymbol
+        }
+        return !remaining.isEmpty
+    }
+
+    private var targetHasEmptyTxWithExistingHoldings: Bool {
+        guard let target = targetPortfolio else { return false }
+        return target.transactions.isEmpty && !target.holdings.isEmpty
+    }
+
+    private var canMove: Bool {
+        guard let src = sourcePortfolio, !src.isReadOnly,
+              let target = targetPortfolio, !target.isReadOnly,
+              target.id != src.id,
+              !lotsToMove.isEmpty
+        else { return false }
+        return true
+    }
+
+    var body: some View {
+        SheetShell(title: "Move Position", onCancel: onDismiss, width: 460) {
+            if sourcePortfolio?.isReadOnly == true {
+                Text("Read-only portfolios cannot be modified.")
+                    .font(DS.caption)
+                    .foregroundStyle(DS.inkSecondary)
+            } else if lotsToMove.isEmpty {
+                Text("No active lots found for this symbol in the selected portfolio.")
+                    .font(DS.caption)
+                    .foregroundStyle(DS.inkSecondary)
+            } else if destinationPortfolios.isEmpty {
+                Text("Create another editable portfolio to move this position.")
+                    .font(DS.caption)
+                    .foregroundStyle(DS.inkSecondary)
+            } else {
+                // Summary card
+                HStack(spacing: 12) {
+                    SymbolLogo(symbol: symbol, size: 30)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: StockService.beautifiedSymbol(symbol))
+                            .font(DS.bodyStrong)
+                            .foregroundStyle(DS.ink)
+                        if let name = liveQuote?.name, !name.isEmpty {
+                            Text(verbatim: name)
+                                .font(DS.caption)
+                                .foregroundStyle(DS.inkTertiary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("\(lotsToMove.count) lot\(lotsToMove.count == 1 ? "" : "s")")
+                            .font(DS.micro)
+                            .foregroundStyle(DS.inkTertiary)
+                        Text("\(StorageService.formatNumber(totalQty, decimals: totalQty.truncatingRemainder(dividingBy: 1) == 0 ? 0 : 4)) sh")
+                            .font(DS.figure)
+                            .foregroundStyle(DS.ink)
+                    }
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.cardAlt))
+
+                HStack(alignment: .top, spacing: 12) {
+                    FieldBlock("From") {
+                        Text(verbatim: sourcePortfolio?.name ?? "—")
+                            .font(DS.body)
+                            .foregroundStyle(DS.inkSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.cardAlt))
+                    }
+
+                    FieldBlock("To Portfolio") {
+                        Picker("To Portfolio", selection: Binding(
+                            get: { selectedDestinationId ?? destinationPortfolios.first?.id },
+                            set: { selectedDestinationId = $0 }
+                        )) {
+                            ForEach(destinationPortfolios) { p in
+                                Text(verbatim: p.name).tag(Optional(p.id))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(DS.cardAlt))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(DS.hairline, lineWidth: 1))
+                    }
+                }
+
+                // Transfer price & date info
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Transfer transaction price")
+                            .font(DS.caption)
+                            .foregroundStyle(DS.inkSecondary)
+                        Spacer()
+                        Text(verbatim: StorageService.formatAmount(
+                            transferPrice,
+                            symbol: priceSymbol,
+                            decimals: storageService.resolvedPriceDecimals(symbol: symbol, price: transferPrice)
+                        ))
+                        .font(DS.figure)
+                        .foregroundStyle(DS.ink)
+                    }
+                    HStack {
+                        Text("Transfer date")
+                            .font(DS.caption)
+                            .foregroundStyle(DS.inkSecondary)
+                        Spacer()
+                        Text(verbatim: TradeDateKey.ymdString(from: Date()))
+                            .font(DS.figure)
+                            .foregroundStyle(DS.inkSecondary)
+                    }
+                    Text("Records one TRANSFER_OUT / TRANSFER_IN pair using today's date and the regular-session close price. Each lot keeps its original purchase date, cost basis, leverage, and account.")
+                        .font(DS.micro)
+                        .foregroundStyle(DS.inkTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.cardAlt))
+
+                if isUsingFallbackPrice {
+                    bannerRow(
+                        icon: "info.circle",
+                        color: DS.brand,
+                        text: fallbackAvgPrice != nil
+                            ? "Regular-session quote is unavailable; weighted average cost will be used for the transfer record."
+                            : "Regular-session quote and cost basis are unavailable; 0 will be recorded as the transfer price."
+                    )
+                }
+
+                if abs(totalQty) <= 1e-12 {
+                    bannerRow(
+                        icon: "info.circle",
+                        color: DS.brand,
+                        text: "Net quantity is 0; lots will be moved without creating a zero-quantity transfer transaction."
+                    )
+                }
+
+                if destinationAlreadyHasSymbol, let target = targetPortfolio {
+                    bannerRow(
+                        icon: "square.stack.3d.up",
+                        color: DS.brand,
+                        text: "Destination portfolio \"\(target.name)\" already holds \(StockService.beautifiedSymbol(symbol)). Lots will be kept separate without merging."
+                    )
+                }
+
+                if sourceHasEmptyTxWithRemainingHoldings || targetHasEmptyTxWithExistingHoldings {
+                    let affected: [String] = [
+                        sourceHasEmptyTxWithRemainingHoldings ? sourcePortfolio?.name : nil,
+                        targetHasEmptyTxWithExistingHoldings ? targetPortfolio?.name : nil
+                    ].compactMap { $0 }
+                    bannerRow(
+                        icon: "exclamationmark.triangle",
+                        color: .orange,
+                        text: "Adding a transfer record to \(affected.joined(separator: ", ")) (which previously had no transaction history) will cause TWR to start reconciling all other holdings in that portfolio."
+                    )
+                }
+
+                PrimaryButton(title: "Move Position", enabled: canMove, action: performMove)
+            }
+        }
+        .onAppear {
+            if selectedDestinationId == nil || !destinationPortfolios.contains(where: { $0.id == selectedDestinationId }) {
+                selectedDestinationId = destinationPortfolios.first?.id
+            }
+        }
+    }
+
+    private func bannerRow(icon: String, color: Color, text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(color)
+                .padding(.top, 1)
+            Text(verbatim: text)
+                .font(DS.micro)
+                .foregroundStyle(DS.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(color.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(color.opacity(0.22), lineWidth: 1))
+    }
+
+    private func performMove() {
+        guard let destId = selectedDestinationId, canMove else { return }
+        let moved = storageService.movePosition(
+            symbol: symbol,
+            from: portfolioId,
+            to: destId,
+            transferPrice: transferPrice,
+            transferDate: Date()
+        )
+        if moved > 0 {
+            onMoved?()
+        }
+        onDismiss()
+    }
+}
+
 // MARK: - Rename portfolio
 
 struct RenamePortfolioSheet: View {
