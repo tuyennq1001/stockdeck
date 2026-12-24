@@ -92,11 +92,12 @@ final class MonthlyPnlTests: XCTestCase {
         XCTAssertEqual(r[1].pnl ?? 0, 0, accuracy: 1e-9)
     }
 
-    func testHoldingWithoutPurchaseDateAnchorsToEarliestKnownPurchase() {
-        // A synced Binance-style balance has no purchase date (avg = NaN) — it
-        // must not fabricate P&L for months before any known purchase exists.
+    func testHoldingWithoutCostBasisIsExcludedToMatchUnrealizedPnl() {
+        // A synced Binance-style balance with no cost basis (avg = NaN) must be
+        // excluded from MonthlyPnl so cumulative Unrealized P&L stays aligned
+        // with the top UNREALIZED P&L and TOTAL PROFIT cards.
         let dated = holding(symbol: "Y", qty: 5, avg: 100, purchased: month(2026, 6))
-        let undated = holding(symbol: "X", qty: 10, avg: .nan, purchased: nil)
+        let missingCost = holding(symbol: "X", qty: 10, avg: .nan, purchased: nil)
         let cal = Calendar.current
         let hist = [
             "X": [
@@ -110,20 +111,14 @@ final class MonthlyPnlTests: XCTestCase {
             ]
         ]
         let rates = ["X": 1.0, "Y": 1.0]
-        let r = MonthlyPnl.rows(holdings: [dated, undated], historyBySymbol: hist, rateBySymbol: rates,
+        let r = MonthlyPnl.rows(holdings: [dated, missingCost], historyBySymbol: hist, rateBySymbol: rates,
                                 today: month(2026, 6), monthCount: 3)
 
-        // X is anchored to the earliest known purchase (Jun), so its price back
-        // in Apr must NOT fabricate a bar before any ownership — Apr is trimmed.
-        // May is only retained because the Jun-1 purchase falls inside its
-        // inclusive end boundary; X (NaN avg → no cost basis) and Y (bought at
-        // May's price) both contribute 0 there.
         XCTAssertEqual(r.count, 2)
         XCTAssertEqual(r[0].label, "Jun 2026")
         XCTAssertEqual(r[1].label, "May 2026")
-        // Jun own P&L = X (70-60)*10 = 100 + Y (110-100)*5 = 50. Total = 150.
-        XCTAssertEqual(r[0].pnl ?? 0, 150, accuracy: 1e-9)
-        // May carries no profit (both lots anchored to Jun purchase).
+        // Jun own P&L counts Y only: (110 - 100) * 5 = 50. X (NaN avg) is excluded.
+        XCTAssertEqual(r[0].pnl ?? 0, 50, accuracy: 1e-9)
         XCTAssertEqual(r[1].pnl ?? 0, 0, accuracy: 1e-9)
     }
 

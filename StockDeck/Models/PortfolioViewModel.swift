@@ -1215,11 +1215,23 @@ final class PortfolioViewModel {
         for h in hs {
             histBySymbol[h.symbol] = stockService.priceHistory[h.symbol] ?? []
         }
+        let dayCount: Int
+        if let fixed = range.fixedDayCount {
+            dayCount = fixed
+        } else {
+            let earliestPurchase = (hs.compactMap(\.purchaseDate) + closed.compactMap(\.buyDate) + closed.compactMap(\.sellDate)).min()
+            let earliestHistory = histBySymbol.values.flatMap { $0 }.map(\.date).min()
+            let earliest = earliestPurchase ?? earliestHistory
+            let days = earliest.flatMap {
+                calendar.dateComponents([.day], from: calendar.startOfDay(for: $0), to: calendar.startOfDay(for: now)).day
+            } ?? 365
+            dayCount = min(max(days + 1, 30), 3650)
+        }
         let rateBySymbol = buildRateBySymbol(holdings: hs, closedTrades: closed, stockService: stockService)
         let snapshot = HistoricalRowsSnapshot(
             holdings: hs, closedTrades: closed, historyBySymbol: histBySymbol,
             rateBySymbol: rateBySymbol, todaySummary: valuationCache.todaySummary,
-            dayCount: range.dayCount, monthCount: 0, today: now, calendar: calendar
+            dayCount: dayCount, monthCount: 0, today: now, calendar: calendar
         )
         let generation = historicalRowsGeneration
         dailyPnlTasks[range] = Task { [weak self] in

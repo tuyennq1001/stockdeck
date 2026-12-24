@@ -405,6 +405,13 @@
 "• Paper:" = "• Paper:";
 "Daily PnL from real cost basis × price history + closed trades — adding cash or positions doesn't inflate PnL." = "Daily PnL from real cost basis × price history + closed trades — adding cash or positions doesn't inflate PnL.";
 "Real cost basis × price history + closed trades — adding cash or positions doesn't inflate PnL." = "Real cost basis × price history + closed trades — adding cash or positions doesn't inflate PnL.";
+"Bars" = "Bars";
+"Cumulative" = "Cumulative";
+"Period P&L bars for each day or month." = "Period P&L bars for each day or month.";
+"Running total P&L starting from 0 at the start of the selected range, split into realized and unrealized." = "Running total P&L starting from 0 at the start of the selected range, split into realized and unrealized.";
+"Cumulative PnL starts at 0 at the beginning of the selected range (realized solid, unrealized soft, line shows net total)." = "Cumulative PnL starts at 0 at the beginning of the selected range (realized solid, unrealized soft, line shows net total).";
+"Cumulative PnL starts at 0 at the beginning of the selected range (area/line shows net total; dashed line shows realized)." = "Cumulative PnL starts at 0 at the beginning of the selected range (area/line shows net total; dashed line shows realized).";
+"This period:" = "This period:";
 
 /* Positions & Columns */
 "Positions" = "Positions";

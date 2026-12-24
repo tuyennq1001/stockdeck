@@ -119,6 +119,7 @@ enum MonthlyPnl {
             var value = 0.0
             var anyData = !(closedTradesByMonth[month]?.isEmpty ?? true)
             for h in holdings {
+                guard h.hasKnownCostBasis else { continue }
                 let ownedFrom = h.purchaseDate ?? earliestKnownPurchase
                 if let ownedFrom, ownedFrom > end { continue }
                 guard let price = price(atMonthStart: month, for: h.symbol) else { continue }
@@ -129,9 +130,7 @@ enum MonthlyPnl {
                 let pricePerUnit = price / scale
                 value += pricePerUnit * qty * lev * rate
                 anyData = true
-                if h.hasKnownCostBasis {
-                    pnl += ((pricePerUnit - h.avgPrice / scale) * qty * lev * rate)
-                }
+                pnl += ((pricePerUnit - h.avgPrice / scale) * qty * lev * rate)
             }
             cumulativePnl[month] = pnl
             cumulativeValue[month] = value
@@ -157,6 +156,7 @@ enum MonthlyPnl {
             let prevMonth = index < keptMonths.count - 1 ? keptMonths[index + 1] : nil
             
             for h in holdings {
+                guard h.hasKnownCostBasis else { continue }
                 let ownedFrom = h.purchaseDate ?? earliestKnownPurchase
                 if let ownedFrom, ownedFrom > endOfMonth(month) { continue }
                 

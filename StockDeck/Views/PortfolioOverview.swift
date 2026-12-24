@@ -138,19 +138,32 @@ enum PnlViewMode: String, CaseIterable {
     }
 }
 
+/// Whether the P&L card displays per-period bars or a running cumulative curve
+/// starting at zero at the beginning of the selected range.
+enum PnlChartStyle: String, CaseIterable {
+    case bars = "Bars"
+    case cumulative = "Cumulative"
+}
+
 /// Time window for the daily P&L table: how many trailing calendar days of
 /// per-day bars to compute and render.
 enum DailyPnlRange: String, CaseIterable {
     case threeMonths = "3M"
     case sixMonths = "6M"
     case oneYear = "1Y"
+    case all = "All"
 
-    var dayCount: Int {
+    var fixedDayCount: Int? {
         switch self {
         case .threeMonths: return 90
         case .sixMonths: return 180
         case .oneYear: return 365
+        case .all: return nil
         }
+    }
+
+    var dayCount: Int {
+        fixedDayCount ?? 3650
     }
 }
 
@@ -231,6 +244,7 @@ struct PortfolioOverview: View {
     @State private var chartRange: ChartRange = .all
     @State private var heroCurveMode: HeroCurveMode = .snapshots
     @State private var pnlViewMode: PnlViewMode = .daily
+    @State private var pnlChartStyle: PnlChartStyle = .bars
     @State private var dailyPnlRange: DailyPnlRange = .threeMonths
     @State private var monthlyPnlRange: MonthlyPnlRange = .threeYears
     @State private var confirmDeleteHolding: (holding: Holding, portfolioId: UUID)? = nil
@@ -302,6 +316,12 @@ struct PortfolioOverview: View {
             heroCurveMode = mode
         } else {
             heroCurveMode = .snapshots
+        }
+        if let savedStyle = storageService.pnlChartStyle(for: key),
+           let style = PnlChartStyle(rawValue: savedStyle) {
+            pnlChartStyle = style
+        } else {
+            pnlChartStyle = .bars
         }
     }
 
@@ -978,9 +998,9 @@ struct PortfolioOverview: View {
         .equatable()
     }
 
-    /// The combined P&L card: a "Daily P&L" / "Monthly P&L" tab (Daily first)
-    /// sharing one axis style and hover behavior. The time-range picker sits
-    /// directly beside the tab so the whole control stays compact.
+    /// The combined P&L card: "Daily PnL" / "Monthly PnL" tab (Daily first)
+    /// plus a "Bars" / "Cumulative" style toggle sharing one axis style and
+    /// hover behavior.
     private var pnlCard: some View {
         Card {
             HStack(spacing: 10) {
@@ -989,6 +1009,25 @@ struct PortfolioOverview: View {
                 SegmentedRangePicker(options: PnlViewMode.allCases,
                                      label: { $0.rawValue },
                                      selection: $pnlViewMode)
+                SegmentedRangePicker(
+                    options: PnlChartStyle.allCases,
+                    label: { String(localized: String.LocalizationValue($0.rawValue)) },
+                    selection: Binding(
+                        get: { pnlChartStyle },
+                        set: { newStyle in
+                            pnlChartStyle = newStyle
+                            storageService.setPnlChartStyle(newStyle.rawValue, for: scopeKey)
+                        }
+                    ),
+                    optionHelp: { style in
+                        switch style {
+                        case .bars:
+                            return String(localized: "Period P&L bars for each day or month.")
+                        case .cumulative:
+                            return String(localized: "Running total P&L starting from 0 at the start of the selected range, split into realized and unrealized.")
+                        }
+                    }
+                )
                 switch pnlViewMode {
                 case .daily:
                     SegmentedRangePicker(options: DailyPnlRange.allCases,
@@ -1000,22 +1039,41 @@ struct PortfolioOverview: View {
                                          selection: $monthlyPnlRange)
                 }
             }
-            switch pnlViewMode {
-            case .daily:
-                PortfolioDailyPnlChartView(
-                    dailyPnlRows: dailyPnlRows,
-                    currencySymbol: currencySymbol,
-                    amountDecimals: storageService.amountDecimals
-                )
-                .equatable()
-            case .monthly:
-                PortfolioMonthlyPnlChartView(
-                    monthlyPnlRows: monthlyPnlRows,
-                    currencySymbol: currencySymbol,
-                    amountDecimals: storageService.amountDecimals
-                )
-                .equatable()
+            .padding(.bottom, 10)
+            Group {
+                switch (pnlViewMode, pnlChartStyle) {
+                case (.daily, .bars):
+                    PortfolioDailyPnlChartView(
+                        dailyPnlRows: dailyPnlRows,
+                        currencySymbol: currencySymbol,
+                        amountDecimals: storageService.amountDecimals
+                    )
+                    .equatable()
+                case (.monthly, .bars):
+                    PortfolioMonthlyPnlChartView(
+                        monthlyPnlRows: monthlyPnlRows,
+                        currencySymbol: currencySymbol,
+                        amountDecimals: storageService.amountDecimals
+                    )
+                    .equatable()
+                case (.daily, .cumulative):
+                    PortfolioCumulativeDailyPnlChartView(
+                        dailyPnlRows: dailyPnlRows,
+                        currencySymbol: currencySymbol,
+                        amountDecimals: storageService.amountDecimals
+                    )
+                    .equatable()
+                case (.monthly, .cumulative):
+                    PortfolioCumulativeMonthlyPnlChartView(
+                        monthlyPnlRows: monthlyPnlRows,
+                        currencySymbol: currencySymbol,
+                        amountDecimals: storageService.amountDecimals
+                    )
+                    .equatable()
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(height: 290, alignment: .top)
         }
     }
 
@@ -1796,6 +1854,512 @@ private struct PnlChartTooltip: View {
     }
 }
 
+private struct CumulativePnlTooltip: View {
+    let point: CumulativePnlPoint
+    let currencySymbol: String
+    let amountDecimals: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(point.label).font(DS.micro).foregroundStyle(DS.inkTertiary)
+            HStack(spacing: 4) {
+                Text("Total:")
+                    .font(DS.micro)
+                    .foregroundStyle(DS.inkSecondary)
+                Text(StorageService.formatAmount(point.cumulativeTotal, symbol: currencySymbol, decimals: amountDecimals, signed: true))
+                    .font(.inter(12, weight: .semibold, relativeTo: .body).monospacedDigit())
+                    .foregroundStyle(DS.pnlColor(point.cumulativeTotal))
+            }
+            HStack(spacing: 4) {
+                Text("• Realized:")
+                    .font(DS.micro)
+                    .foregroundStyle(DS.inkTertiary)
+                Text(StorageService.formatAmount(point.cumulativeRealized, symbol: currencySymbol, decimals: amountDecimals, signed: true))
+                    .font(.inter(11, weight: .medium, relativeTo: .body).monospacedDigit())
+                    .foregroundStyle(DS.pnlColor(point.cumulativeRealized))
+            }
+            HStack(spacing: 4) {
+                Text("• Paper:")
+                    .font(DS.micro)
+                    .foregroundStyle(DS.inkTertiary)
+                Text(StorageService.formatAmount(point.cumulativeUnrealized, symbol: currencySymbol, decimals: amountDecimals, signed: true))
+                    .font(.inter(11, weight: .medium, relativeTo: .body).monospacedDigit())
+                    .foregroundStyle(DS.pnlColor(point.cumulativeUnrealized))
+            }
+            if abs(point.periodTotal) > 0.001 {
+                Divider().overlay(DS.hairline.opacity(0.6)).padding(.vertical, 1)
+                HStack(spacing: 4) {
+                    Text("This period:")
+                        .font(DS.micro)
+                        .foregroundStyle(DS.inkTertiary)
+                    Text(StorageService.formatAmount(point.periodTotal, symbol: currencySymbol, decimals: amountDecimals, signed: true))
+                        .font(.inter(11, weight: .medium, relativeTo: .body).monospacedDigit())
+                        .foregroundStyle(DS.pnlColor(point.periodTotal))
+                }
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DS.card)
+            .shadow(color: .black.opacity(0.12), radius: 6, y: 2))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DS.hairline))
+        .fixedSize()
+    }
+}
+
+private struct CumulativePnlSummaryRow: View {
+    let last: CumulativePnlPoint
+    let currencySymbol: String
+    let amountDecimals: Int
+    let footnote: LocalizedStringKey
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider().overlay(DS.hairline.opacity(0.5))
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    Text("Total:").font(DS.micro).foregroundStyle(DS.inkSecondary)
+                    Text(StorageService.formatAmount(last.cumulativeTotal, symbol: currencySymbol, decimals: amountDecimals, signed: true))
+                        .font(DS.micro.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(DS.pnlColor(last.cumulativeTotal))
+                }
+                HStack(spacing: 4) {
+                    Text("• Realized:").font(DS.micro).foregroundStyle(DS.inkTertiary)
+                    Text(StorageService.formatAmount(last.cumulativeRealized, symbol: currencySymbol, decimals: amountDecimals, signed: true))
+                        .font(DS.micro.weight(.medium).monospacedDigit())
+                        .foregroundStyle(DS.pnlColor(last.cumulativeRealized))
+                }
+                HStack(spacing: 4) {
+                    Text("• Paper:").font(DS.micro).foregroundStyle(DS.inkTertiary)
+                    Text(StorageService.formatAmount(last.cumulativeUnrealized, symbol: currencySymbol, decimals: amountDecimals, signed: true))
+                        .font(DS.micro.weight(.medium).monospacedDigit())
+                        .foregroundStyle(DS.pnlColor(last.cumulativeUnrealized))
+                }
+                Spacer()
+            }
+            Text(footnote)
+                .font(DS.micro)
+                .foregroundStyle(DS.inkTertiary)
+        }
+        .padding(.top, 4)
+    }
+}
+
+private struct PortfolioCumulativeDailyPnlChartView: View, Equatable {
+    let points: [CumulativePnlPoint]
+    let lastPoint: CumulativePnlPoint?
+    let currencySymbol: String
+    let amountDecimals: Int
+    let hasRealized: Bool
+    let spansMultipleYears: Bool
+
+    init(dailyPnlRows: [DailyPnlRow], currencySymbol: String, amountDecimals: Int) {
+        let allPts = CumulativePnl.from(dailyRows: dailyPnlRows)
+        self.lastPoint = allPts.last
+        self.hasRealized = allPts.contains { abs($0.cumulativeRealized) > 0.001 }
+        if let first = allPts.first, let last = allPts.last {
+            self.spansMultipleYears = last.date.timeIntervalSince(first.date) > 400 * 86400
+        } else {
+            self.spansMultipleYears = false
+        }
+        // Downsample very long daily curves (>400 pts) AFTER accumulation so
+        // totals stay exact while Swift Charts and hover remain responsive.
+        if allPts.count > 400 {
+            let step = Double(allPts.count - 1) / 399.0
+            var sampled: [CumulativePnlPoint] = []
+            sampled.reserveCapacity(400)
+            for i in 0..<400 {
+                let idx = min(allPts.count - 1, Int((Double(i) * step).rounded()))
+                sampled.append(allPts[idx])
+            }
+            self.points = sampled
+        } else {
+            self.points = allPts
+        }
+        self.currencySymbol = currencySymbol
+        self.amountDecimals = amountDecimals
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.currencySymbol == rhs.currencySymbol &&
+        lhs.amountDecimals == rhs.amountDecimals &&
+        lhs.points == rhs.points &&
+        lhs.lastPoint == rhs.lastPoint
+    }
+
+    private var yDomain: ClosedRange<Double> {
+        var vals: [Double] = [0]
+        for p in points {
+            if p.cumulativeTotal.isFinite { vals.append(p.cumulativeTotal) }
+            if hasRealized && p.cumulativeRealized.isFinite { vals.append(p.cumulativeRealized) }
+        }
+        guard let lo = vals.min(), let hi = vals.max(), hi > lo else { return -1...1 }
+        let span = hi - lo
+        return (lo - span * 0.12)...(hi + span * 0.14)
+    }
+
+    var body: some View {
+        if points.isEmpty {
+            Text("No holdings yet").font(DS.caption).foregroundStyle(DS.inkSecondary)
+                .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 12)
+        } else {
+            let last = lastPoint ?? points.last!
+            let netTint = DS.pnlColor(last.cumulativeTotal)
+
+            VStack(alignment: .leading, spacing: 0) {
+                Chart {
+                    ForEach(points) { p in
+                        AreaMark(
+                            x: .value("Day", p.date),
+                            yStart: .value("Zero", 0.0),
+                            yEnd: .value("Net", p.cumulativeTotal)
+                        )
+                        .foregroundStyle(.linearGradient(
+                            colors: [netTint.opacity(0.20), netTint.opacity(0.02)],
+                            startPoint: last.cumulativeTotal >= 0 ? .top : .bottom,
+                            endPoint: last.cumulativeTotal >= 0 ? .bottom : .top
+                        ))
+                        .interpolationMethod(.monotone)
+
+                        LineMark(
+                            x: .value("Day", p.date),
+                            y: .value("Net", p.cumulativeTotal),
+                            series: .value("Series", "Net")
+                        )
+                        .foregroundStyle(netTint)
+                        .lineStyle(.init(lineWidth: 2))
+                        .interpolationMethod(.monotone)
+
+                        if hasRealized {
+                            LineMark(
+                                x: .value("Day", p.date),
+                                y: .value("Realized", p.cumulativeRealized),
+                                series: .value("Series", "Realized")
+                            )
+                            .foregroundStyle(DS.gold)
+                            .lineStyle(.init(lineWidth: 1.5, dash: [4, 3]))
+                            .interpolationMethod(.stepEnd)
+                        }
+                    }
+                    PointMark(x: .value("Day", last.date), y: .value("Net", last.cumulativeTotal))
+                        .symbolSize(40)
+                        .foregroundStyle(netTint)
+                    RuleMark(y: .value("Zero", 0.0))
+                        .foregroundStyle(DS.hairline.opacity(0.75))
+                        .lineStyle(.init(lineWidth: 1, dash: [3, 3]))
+                }
+                .chartYScale(domain: yDomain)
+                .frame(height: 210)
+                .padding(.top, 12)
+                .modifier(PnlYAxis(currencySymbol: currencySymbol))
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 6)) { value in
+                        if let d = value.as(Date.self) {
+                            AxisValueLabel {
+                                Text(spansMultipleYears
+                                     ? d.formatted(.dateTime.month(.abbreviated).year(.twoDigits))
+                                     : d.formatted(.dateTime.day().month(.abbreviated)))
+                                    .font(DS.micro)
+                                    .foregroundStyle(DS.inkTertiary)
+                            }
+                        }
+                    }
+                }
+                .chartLegend(.hidden)
+                .chartOverlay { proxy in
+                    CumulativeDailyHoverOverlay(
+                        proxy: proxy,
+                        points: points,
+                        hasRealized: hasRealized,
+                        currencySymbol: currencySymbol,
+                        amountDecimals: amountDecimals
+                    )
+                }
+
+                CumulativePnlSummaryRow(
+                    last: last,
+                    currencySymbol: currencySymbol,
+                    amountDecimals: amountDecimals,
+                    footnote: "Cumulative PnL starts at 0 at the beginning of the selected range (area/line shows net total; dashed line shows realized)."
+                )
+            }
+        }
+    }
+}
+
+/// Isolated hover overlay for `PortfolioCumulativeDailyPnlChartView` so pointer
+/// movement never re-renders the underlying 365-point Swift Chart.
+private struct CumulativeDailyHoverOverlay: View {
+    let proxy: ChartProxy
+    let points: [CumulativePnlPoint]
+    let hasRealized: Bool
+    let currencySymbol: String
+    let amountDecimals: Int
+
+    @State private var hovered: CumulativePnlPoint?
+
+    var body: some View {
+        GeometryReader { geo in
+            if let plotAnchor = proxy.plotFrame {
+                let plot = geo[plotAnchor]
+                ZStack(alignment: .topLeading) {
+                    Rectangle().fill(.clear).contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let loc):
+                                let localX = min(max(loc.x - plot.minX, 0), plot.width)
+                                if let d: Date = proxy.value(atX: localX) {
+                                    hovered = nearestByDate(points, to: d, date: \.date)
+                                } else if plot.width > 0, !points.isEmpty {
+                                    let idx = Int(((localX / plot.width) * Double(points.count - 1)).rounded())
+                                    hovered = points[min(max(idx, 0), points.count - 1)]
+                                }
+                            case .ended:
+                                hovered = nil
+                            }
+                        }
+                    if let h = hovered, let px = proxy.position(forX: h.date) {
+                        let cx = plot.minX + px
+                        Group {
+                            Path { path in
+                                path.move(to: CGPoint(x: cx, y: plot.minY))
+                                path.addLine(to: CGPoint(x: cx, y: plot.maxY))
+                            }
+                            .stroke(DS.inkTertiary.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+
+                            if hasRealized, let ry = proxy.position(forY: h.cumulativeRealized) {
+                                Circle().fill(DS.gold).frame(width: 7, height: 7)
+                                    .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+                                    .position(x: cx, y: plot.minY + ry)
+                            }
+                            if let py = proxy.position(forY: h.cumulativeTotal) {
+                                Circle().fill(DS.pnlColor(h.cumulativeTotal)).frame(width: 9, height: 9)
+                                    .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+                                    .position(x: cx, y: plot.minY + py)
+                            }
+
+                            let tooltipX = cx > plot.midX ? max(plot.minX + 72, cx - 78) : min(plot.maxX - 72, cx + 78)
+                            CumulativePnlTooltip(
+                                point: h,
+                                currencySymbol: currencySymbol,
+                                amountDecimals: amountDecimals
+                            )
+                            .position(x: tooltipX, y: plot.minY + 38)
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct PortfolioCumulativeMonthlyPnlChartView: View, Equatable {
+    let points: [CumulativePnlPoint]
+    let currencySymbol: String
+    let amountDecimals: Int
+
+    init(monthlyPnlRows: [MonthlyPnlRow], currencySymbol: String, amountDecimals: Int) {
+        self.points = CumulativePnl.from(monthlyRows: monthlyPnlRows)
+        self.currencySymbol = currencySymbol
+        self.amountDecimals = amountDecimals
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.currencySymbol == rhs.currencySymbol &&
+        lhs.amountDecimals == rhs.amountDecimals &&
+        lhs.points == rhs.points
+    }
+
+    @State private var hovered: CumulativePnlPoint?
+
+    private func axisValues(_ points: [CumulativePnlPoint]) -> [String] {
+        guard points.count > 8 else { return points.map(\.label) }
+        let target = 6
+        let step = max(1, (points.count + target - 1) / target)
+        return stride(from: 0, to: points.count, by: step).map { points[$0].label }
+    }
+
+    var body: some View {
+        if points.isEmpty {
+            Text("No holdings yet").font(DS.caption).foregroundStyle(DS.inkSecondary)
+                .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 12)
+        } else {
+            let last = points.last!
+            Chart {
+                ForEach(points) { p in
+                    let isHovered = hovered?.date == p.date
+                    let realized = p.cumulativeRealized
+                    let unrealized = p.cumulativeUnrealized
+                    let total = p.cumulativeTotal
+                    let hasRealized = abs(realized) > 0.001
+                    let hasUnrealized = abs(unrealized) > 0.001
+
+                    if !hasRealized {
+                        BarMark(
+                            x: .value("Month", p.label),
+                            yStart: .value("Zero", 0),
+                            yEnd: .value("Unrealized", unrealized),
+                            width: .ratio(isHovered ? 0.80 : 0.58)
+                        )
+                        .foregroundStyle(DS.pnlColor(unrealized).opacity(0.45))
+                        .opacity(isHovered ? 1.0 : 0.85)
+                        .cornerRadius(2)
+                    } else if !hasUnrealized {
+                        BarMark(
+                            x: .value("Month", p.label),
+                            yStart: .value("Zero", 0),
+                            yEnd: .value("Realized", realized),
+                            width: .ratio(isHovered ? 0.80 : 0.58)
+                        )
+                        .foregroundStyle(DS.pnlColor(realized))
+                        .opacity(isHovered ? 1.0 : 0.92)
+                        .cornerRadius(2)
+                    } else if (realized >= 0 && unrealized >= 0) || (realized <= 0 && unrealized <= 0) {
+                        BarMark(
+                            x: .value("Month", p.label),
+                            yStart: .value("Zero", 0),
+                            yEnd: .value("Realized", realized),
+                            width: .ratio(isHovered ? 0.80 : 0.58)
+                        )
+                        .foregroundStyle(DS.pnlColor(realized))
+                        .opacity(isHovered ? 1.0 : 0.92)
+                        .cornerRadius(2)
+
+                        BarMark(
+                            x: .value("Month", p.label),
+                            yStart: .value("Realized", realized),
+                            yEnd: .value("Total", total),
+                            width: .ratio(isHovered ? 0.80 : 0.58)
+                        )
+                        .foregroundStyle(DS.pnlColor(unrealized).opacity(0.45))
+                        .opacity(isHovered ? 0.95 : 0.82)
+                        .cornerRadius(2)
+                    } else {
+                        BarMark(
+                            x: .value("Month", p.label),
+                            yStart: .value("Zero", 0),
+                            yEnd: .value("Realized", realized),
+                            width: .ratio(isHovered ? 0.80 : 0.58)
+                        )
+                        .foregroundStyle(DS.pnlColor(realized))
+                        .opacity(isHovered ? 1.0 : 0.92)
+                        .cornerRadius(2)
+
+                        BarMark(
+                            x: .value("Month", p.label),
+                            yStart: .value("Zero", 0),
+                            yEnd: .value("Unrealized", unrealized),
+                            width: .ratio(isHovered ? 0.80 : 0.58)
+                        )
+                        .foregroundStyle(DS.pnlColor(unrealized).opacity(0.45))
+                        .opacity(isHovered ? 0.95 : 0.82)
+                        .cornerRadius(2)
+                    }
+
+                    LineMark(
+                        x: .value("Month", p.label),
+                        y: .value("Net", total),
+                        series: .value("Series", "Net")
+                    )
+                    .foregroundStyle(DS.ink.opacity(0.70))
+                    .lineStyle(.init(lineWidth: 1.75))
+                    .interpolationMethod(.linear)
+
+                    PointMark(
+                        x: .value("Month", p.label),
+                        y: .value("Net", total)
+                    )
+                    .symbol(Circle())
+                    .symbolSize(isHovered ? 38 : 20)
+                    .foregroundStyle(DS.pnlColor(total))
+                }
+                RuleMark(y: .value("Zero", 0))
+                    .foregroundStyle(DS.hairline.opacity(0.75))
+                    .lineStyle(.init(lineWidth: 1, dash: [3, 3]))
+            }
+            .frame(height: 210)
+            .padding(.top, 12)
+            .modifier(PnlYAxis(currencySymbol: currencySymbol))
+            .modifier(PnlXAxis(values: axisValues(points)))
+            .chartLegend(.hidden)
+            .chartOverlay { proxy in
+                CumulativeMonthlyHoverOverlay(
+                    proxy: proxy,
+                    points: points,
+                    currencySymbol: currencySymbol,
+                    amountDecimals: amountDecimals
+                )
+            }
+
+            CumulativePnlSummaryRow(
+                last: last,
+                currencySymbol: currencySymbol,
+                amountDecimals: amountDecimals,
+                footnote: "Cumulative PnL starts at 0 at the beginning of the selected range (realized solid, unrealized soft, line shows net total)."
+            )
+        }
+    }
+}
+
+private struct CumulativeMonthlyHoverOverlay: View {
+    let proxy: ChartProxy
+    let points: [CumulativePnlPoint]
+    let currencySymbol: String
+    let amountDecimals: Int
+
+    @State private var hovered: CumulativePnlPoint?
+
+    var body: some View {
+        GeometryReader { geo in
+            if let plotAnchor = proxy.plotFrame {
+                let plot = geo[plotAnchor]
+                ZStack(alignment: .topLeading) {
+                    Rectangle().fill(.clear).contentShape(Rectangle())
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case .active(let loc):
+                                let localX = min(max(loc.x - plot.minX, 0), plot.width)
+                                if let label: String = proxy.value(atX: localX) {
+                                    hovered = points.first { $0.label == label }
+                                } else if plot.width > 0, !points.isEmpty {
+                                    let idx = Int(((localX / plot.width) * Double(points.count - 1)).rounded())
+                                    hovered = points[min(max(idx, 0), points.count - 1)]
+                                }
+                            case .ended:
+                                hovered = nil
+                            }
+                        }
+                    if let h = hovered, let px = proxy.position(forX: h.label) {
+                        let cx = plot.minX + px
+                        Group {
+                            Path { path in
+                                path.move(to: CGPoint(x: cx, y: plot.minY))
+                                path.addLine(to: CGPoint(x: cx, y: plot.maxY))
+                            }
+                            .stroke(DS.inkTertiary.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+
+                            if let py = proxy.position(forY: h.cumulativeTotal) {
+                                Circle().fill(DS.pnlColor(h.cumulativeTotal)).frame(width: 9, height: 9)
+                                    .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+                                    .position(x: cx, y: plot.minY + py)
+                            }
+
+                            let tooltipX = cx > plot.midX ? max(plot.minX + 72, cx - 78) : min(plot.maxX - 72, cx + 78)
+                            CumulativePnlTooltip(
+                                point: h,
+                                currencySymbol: currencySymbol,
+                                amountDecimals: amountDecimals
+                            )
+                            .position(x: tooltipX, y: plot.minY + 38)
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct PortfolioDailyPnlChartView: View, Equatable {
     let dailyPnlRows: [DailyPnlRow]
     let currencySymbol: String
@@ -1886,7 +2450,8 @@ private struct PortfolioDailyPnlChartView: View, Equatable {
                 RuleMark(y: .value("Zero", 0))
                     .foregroundStyle(DS.hairline.opacity(0.6))
             }
-            .frame(height: 170)
+            .frame(height: 210)
+            .padding(.top, 12)
             .modifier(PnlYAxis(currencySymbol: currencySymbol))
             .modifier(PnlXAxis(values: dayAxisValues))
             .chartLegend(.hidden)
@@ -2067,7 +2632,8 @@ private struct PortfolioMonthlyPnlChartView: View, Equatable {
                 RuleMark(y: .value("Zero", 0))
                     .foregroundStyle(DS.hairline.opacity(0.6))
             }
-            .frame(height: 170)
+            .frame(height: 210)
+            .padding(.top, 12)
             .modifier(PnlYAxis(currencySymbol: currencySymbol))
             .modifier(PnlXAxis(values: monthAxisValues))
             .chartLegend(.hidden)

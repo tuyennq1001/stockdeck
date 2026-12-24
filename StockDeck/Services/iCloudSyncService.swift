@@ -503,6 +503,11 @@ final class iCloudSyncService: ObservableObject {
             for (k, v) in rHero { combined[k] = v }
             merged.portfolioHeroCurveModes = combined
         }
+        if let rStyles = remote.portfolioPnlChartStyles {
+            var combined = merged.portfolioPnlChartStyles ?? [:]
+            for (k, v) in rStyles { combined[k] = v }
+            merged.portfolioPnlChartStyles = combined
+        }
         if let rSorts = remote.portfolioPositionSorts {
             var combined = merged.portfolioPositionSorts ?? [:]
             for (k, v) in rSorts { combined[k] = v }

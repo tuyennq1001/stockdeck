@@ -97,9 +97,11 @@ final class PortfolioPnlPersistenceTests: XCTestCase {
         storage.setMonthlyPnlRange("1Y", for: scope)
         storage.setPnlViewMode("Monthly P&L", for: scope)
         storage.setHeroCurveMode("Simulated", for: scope)
+        storage.setPnlChartStyle("Cumulative", for: scope)
 
         XCTAssertNotNil(storage.dailyPnlRange(for: scope))
         XCTAssertNotNil(storage.heroCurveMode(for: scope))
+        XCTAssertEqual(storage.pnlChartStyle(for: scope), "Cumulative")
 
         storage.clearAllAppData()
 
@@ -107,5 +109,55 @@ final class PortfolioPnlPersistenceTests: XCTestCase {
         XCTAssertNil(storage.monthlyPnlRange(for: scope))
         XCTAssertNil(storage.pnlViewMode(for: scope))
         XCTAssertNil(storage.heroCurveMode(for: scope))
+        XCTAssertNil(storage.pnlChartStyle(for: scope))
+    }
+
+    func testCumulativePnlDailyChronologicalAndSplit() {
+        let day1 = Date(timeIntervalSince1970: 1 * 86400)
+        let day2 = Date(timeIntervalSince1970: 2 * 86400)
+        let day3 = Date(timeIntervalSince1970: 3 * 86400)
+
+        // Rows passed newest-first, matching DailyPnl.rows output.
+        let rows = [
+            DailyPnlRow(date: day3, label: "Jan 3", pnl: -20, unrealizedPnl: -20, realizedPnl: nil, pnlPercent: nil),
+            DailyPnlRow(date: day2, label: "Jan 2", pnl: 150, unrealizedPnl: nil, realizedPnl: 200, pnlPercent: nil),
+            DailyPnlRow(date: day1, label: "Jan 1", pnl: 100, unrealizedPnl: 100, realizedPnl: nil, pnlPercent: nil),
+        ]
+
+        let pts = CumulativePnl.from(dailyRows: rows)
+        XCTAssertEqual(pts.map(\.label), ["Jan 1", "Jan 2", "Jan 3"])
+        // Day 1: R=0, U=100, Net=100
+        XCTAssertEqual(pts[0].cumulativeRealized, 0, accuracy: 1e-9)
+        XCTAssertEqual(pts[0].cumulativeUnrealized, 100, accuracy: 1e-9)
+        XCTAssertEqual(pts[0].cumulativeTotal, 100, accuracy: 1e-9)
+        // Day 2: unrealized fallback = 150 - 200 = -50 -> R=200, U=50, Net=250
+        XCTAssertEqual(pts[1].cumulativeRealized, 200, accuracy: 1e-9)
+        XCTAssertEqual(pts[1].cumulativeUnrealized, 50, accuracy: 1e-9)
+        XCTAssertEqual(pts[1].cumulativeTotal, 250, accuracy: 1e-9)
+        // Day 3: R=200, U=30, Net=230
+        XCTAssertEqual(pts[2].cumulativeRealized, 200, accuracy: 1e-9)
+        XCTAssertEqual(pts[2].cumulativeUnrealized, 30, accuracy: 1e-9)
+        XCTAssertEqual(pts[2].cumulativeTotal, 230, accuracy: 1e-9)
+        XCTAssertEqual(pts[2].periodTotal, -20, accuracy: 1e-9)
+    }
+
+    func testCumulativePnlMonthlyAndEmpty() {
+        XCTAssertTrue(CumulativePnl.from(dailyRows: []).isEmpty)
+        XCTAssertTrue(CumulativePnl.from(monthlyRows: []).isEmpty)
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let m1 = cal.date(from: DateComponents(year: 2026, month: 1, day: 1))!
+        let m2 = cal.date(from: DateComponents(year: 2026, month: 2, day: 1))!
+
+        let rows = [
+            MonthlyPnlRow(monthStart: m2, label: "Feb 2026", pnl: 50, unrealizedPnl: -150, realizedPnl: 200, pnlPercent: nil),
+            MonthlyPnlRow(monthStart: m1, label: "Jan 2026", pnl: 300, unrealizedPnl: 300, realizedPnl: nil, pnlPercent: nil),
+        ]
+        let pts = CumulativePnl.from(monthlyRows: rows, calendar: cal)
+        XCTAssertEqual(pts.map(\.label), ["2026/1", "2026/2"])
+        XCTAssertEqual(pts[1].cumulativeRealized, 200, accuracy: 1e-9)
+        XCTAssertEqual(pts[1].cumulativeUnrealized, 150, accuracy: 1e-9)
+        XCTAssertEqual(pts[1].cumulativeTotal, 350, accuracy: 1e-9)
     }
 }
