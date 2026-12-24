@@ -6,25 +6,24 @@
         <description>StockDeck update feed</description>
         <language>en</language>
         <item>
-            <title>Version 1.1.33</title>
-            <pubDate>Thu, 24 Dec 2026 20:15:33 +0900</pubDate>
-            <sparkle:version>36</sparkle:version>
-            <sparkle:shortVersionString>1.1.33</sparkle:shortVersionString>
+            <title>Version 1.1.34</title>
+            <pubDate>Thu, 24 Dec 2026 21:31:57 +0900</pubDate>
+            <sparkle:version>37</sparkle:version>
+            <sparkle:shortVersionString>1.1.34</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <description><![CDATA[
-<h2>What's New in StockDeck 1.1.33</h2>
+<h2>What's New in StockDeck 1.1.34</h2>
 <ul>
-    <li><strong>Cumulative P&amp;L Charts &amp; All-Time Daily Range:</strong> Added a persistent <em>Bars | Cumulative</em> toggle inside the P&amp;L card. Daily Cumulative shows a net P&amp;L area/line plus a dashed realized line (now with an <strong>All</strong> range and smooth downsampling), while Monthly Cumulative shows 2-part realized/unrealized bars with a connecting net line.</li>
-    <li><strong>Actual vs Simulated Hero Chart Toggle:</strong> The Hero card now clearly labels its curve mode with explanatory tooltips and lets you switch between <strong>Actual</strong> daily snapshots (default, persisted per portfolio) and <strong>Simulated</strong> backtest.</li>
-    <li><strong>Per-Lot Cost Basis &amp; P&amp;L Alignment:</strong> Symbols with mixed known and missing cost basis lots now aggregate cost and P&amp;L across valid lots with missing-cost notices across all surfaces, and Daily/Monthly P&amp;L charts exclude missing-cost lots so cumulative unrealized totals align with the top cards.</li>
-    <li><strong>History &amp; Benchmark Accuracy:</strong> Added <code>BNSOL</code> as a supported crypto symbol for history fetching, fixed Japanese mutual fund rolling 1-year history merging by calendar day, and aligned Performance &amp; Benchmark period gating with the Hero range picker (removing <code>points.first</code> fallback with a 95% coverage threshold).</li>
-    <li><strong>UI Polish:</strong> Fixed multiline tooltip truncation globally on <code>CardInfoButton</code>, added explanatory tooltips for <em>Actual</em> and <em>Simulated</em> toggles, fixed the first-toggle pill slide glitch, eliminated flicker when switching portfolios, isolated Cumulative P&amp;L hover overlays, and fixed the P&amp;L card content height at 290pt.</li>
+    <li><strong>Time-Weighted Return (TWR) Benchmark Mode:</strong> Added a transaction-based daily-linked <em>TWR</em> engine alongside <em>Backtest</em> inside the Performance &amp; Benchmark card, with a persistent per-portfolio <em>TWR | Backtest</em> toggle, same-day internal transfer netting, and transparent exclusion captions.</li>
+    <li><strong>Period XIRR Selector &amp; Closed Trades Support:</strong> <em>Your Actual Return (XIRR)</em> now includes realized cash flows from closed positions and lets you inspect annualized money-weighted returns across <strong>1Y, 3Y, 5Y, 10Y, and All</strong> horizons (persisted per portfolio and synced via iCloud).</li>
+    <li><strong>Daily S&amp;P 500 Benchmark Precision:</strong> XIRR benchmark comparisons now prioritize daily <code>^GSPC</code> closes over monthly history points within the 10-year window while retaining long-term history for older positions.</li>
+    <li><strong>International Exchange Currency Detection:</strong> Added automatic currency fallbacks for international exchange suffixes (<code>.HK</code> &rarr; <code>HKD</code>, <code>.L</code> &rarr; <code>GBP</code>, <code>.TO</code>/<code>.V</code> &rarr; <code>CAD</code>, <code>.AX</code> &rarr; <code>AUD</code>, <code>.SI</code> &rarr; <code>SGD</code>, <code>.KS</code>/<code>.KQ</code> &rarr; <code>KRW</code>, <code>.SW</code> &rarr; <code>CHF</code>, and European <code>EUR</code> exchanges) when live quotes are absent, ensuring accurate realized P&amp;L and XIRR conversion for closed international trades.</li>
 </ul>
             ]]></description>
-            <enclosure url="https://github.com/tuyennq1001/stockdeck/releases/download/v1.1.33/StockDeck.zip"
+            <enclosure url="https://github.com/tuyennq1001/stockdeck/releases/download/v1.1.34/StockDeck.zip"
                        type="application/octet-stream"
-                       sparkle:edSignature="/ldsH5BNtsc3BNn9OHbHAkREASCTQNvTzDFGoKtseKvdqH1x6cgFhoQZWNiuue830z+z6IPeg/y4ME3/8T2zDg=="
-                       length="11468031"/>
+                       sparkle:edSignature="7+Nwsf8GmvjDj7ZD2DmIkzJynkfB2h+GMo4CfpSdV/zAhs6BjOBlG3FVBONNt1jZwF9zNNoqFJnqU3O0PvM6Aw=="
+                       length="11528717"/>
         </item>
     </channel>
 </rss>
