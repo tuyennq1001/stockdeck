@@ -251,12 +251,15 @@ struct HoldingDetailView: View {
         allHoldingsForSymbol.map(\.holding)
     }
 
-    /// True when at least one lot has no known cost basis (e.g. Binance balances
-    /// without order history). While market value is still real, the average
-    /// price, cost basis, and P&L are unknowable — we show "—" instead of
-    /// fabricating numbers.
-    private var hasAnyMissingCostBasis: Bool {
-        allHoldingsForSymbol.contains { !$0.holding.hasKnownCostBasis }
+    /// Number of lots without a known cost basis (e.g. Binance balances without
+    /// order history). Market value counts every lot; average price, cost basis,
+    /// and P&L aggregate across the lots that carry a known basis.
+    private var missingCostLotsCount: Int {
+        allHoldingsForSymbol.filter { !$0.holding.hasKnownCostBasis }.count
+    }
+
+    private var hasKnownCostBasis: Bool {
+        allHoldingsForSymbol.contains { $0.holding.hasKnownCostBasis }
     }
 
     private var totalQuantity: Double {
@@ -786,25 +789,41 @@ struct HoldingDetailView: View {
     // MARK: - Stats
 
     private var statStrip: some View {
-        HStack(spacing: 10) {
+        let missingNote: String? = (missingCostLotsCount > 0 && hasKnownCostBasis)
+            ? String(localized: "\(missingCostLotsCount) no cost")
+            : nil
+        let pnlCaption: String? = {
+            guard hasKnownCostBasis else { return nil }
+            let pct = String(format: "%+.\(storageService.percentDecimals)f%%", aggregatedPnlPercent)
+            if let missingNote {
+                return "\(pct) · \(missingNote)"
+            }
+            return pct
+        }()
+        return HStack(spacing: 10) {
             StatTile(label: "Position", value: "\(formatQty(totalQuantity)) sh", help: "Shares across all purchase lots shown below")
             StatTile(label: "Avg price",
-                     value: hasAnyMissingCostBasis || !weightedAveragePrice.isFinite
+                     value: !hasKnownCostBasis || !weightedAveragePrice.isFinite || weightedAveragePrice <= 0
                         ? "—"
                         : StorageService.formatAmount(weightedAveragePrice, symbol: priceSymbol, decimals: storageService.amountDecimals),
-                     help: "Quantity-weighted average price. Shown as — when a lot has no known cost basis.")
+                     help: "Quantity-weighted average price across lots with known cost basis.")
             StatTile(label: "Cost",
-                     value: hasAnyMissingCostBasis
+                     value: !hasKnownCostBasis
                         ? "—"
                         : StorageService.formatAmount(aggregatedCost, symbol: priceSymbol, decimals: storageService.amountDecimals),
-                     help: "Total cost basis across all purchase lots. Shown as — when a lot has no known cost basis.")
+                     help: missingCostLotsCount > 0
+                        ? "Total cost basis across lots with known cost (\(missingCostLotsCount) lot(s) missing cost basis excluded)."
+                        : "Total cost basis across all purchase lots.")
             StatTile(label: "Value", value: StorageService.formatAmount(aggregatedValue, symbol: priceSymbol, decimals: storageService.amountDecimals), help: "Current market value across all purchase lots")
             StatTile(label: "PnL",
-                     value: hasAnyMissingCostBasis
+                     value: !hasKnownCostBasis
                         ? "—"
                         : StorageService.formatAmount(aggregatedPnl, symbol: priceSymbol, decimals: storageService.amountDecimals, signed: true),
-                     caption: hasAnyMissingCostBasis ? nil : String(format: "%+.\(storageService.percentDecimals)f%%", aggregatedPnlPercent),
-                     captionTint: DS.pnlColor(aggregatedPnl), valueTint: DS.pnlColor(aggregatedPnl))
+                     caption: pnlCaption,
+                     captionTint: DS.pnlColor(aggregatedPnl), valueTint: DS.pnlColor(aggregatedPnl),
+                     help: missingCostLotsCount > 0
+                        ? "Floating P&L across lots with known cost basis (\(missingCostLotsCount) lot(s) missing cost basis excluded)."
+                        : nil)
             StatTile(label: "Weight", value: String(format: "%.1f%%", aggregatedWeight), help: "Share of the selected portfolio scope")
         }
     }

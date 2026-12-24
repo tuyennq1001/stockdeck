@@ -202,6 +202,7 @@ struct Card<Content: View>: View {
                         CardInfoButton(tooltip: tooltip)
                     }
                 }
+                .zIndex(tooltip == nil ? 0 : 10)
             }
             content
         }
@@ -240,8 +241,10 @@ struct CardInfoButton: View {
                 .font(DS.body)
                 .foregroundStyle(DS.ink)
                 .lineSpacing(3)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 300, alignment: .leading)
                 .padding(14)
-                .frame(width: 290, alignment: .leading)
                 .environment(\.locale, locale)
         }
         .overlay(alignment: .topLeading) {
@@ -250,7 +253,10 @@ struct CardInfoButton: View {
                     .font(DS.caption)
                     .foregroundStyle(DS.ink)
                     .lineSpacing(3)
-                    .padding(10)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 300, alignment: .leading)
+                    .padding(11)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(DS.card)
@@ -260,9 +266,10 @@ struct CardInfoButton: View {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .strokeBorder(DS.hairline, lineWidth: 1)
                     )
-                    .frame(width: 280, alignment: .leading)
-                    .offset(x: 22, y: -4)
+                    .fixedSize()
+                    .offset(x: 24, y: -4)
                     .zIndex(99)
+                    .environment(\.locale, locale)
                     .onHover { hovering in
                         updateHover(card: hovering)
                     }
@@ -813,6 +820,7 @@ struct SegmentedRangePicker<T: Hashable>: View {
     @Binding var selection: T
     var isOptionEnabled: ((T) -> Bool)? = nil
     var disabledHelp: ((T) -> String)? = nil
+    var optionHelp: ((T) -> String)? = nil
     @Namespace private var ns
 
     private func help(_ label: String) -> String {
@@ -857,7 +865,9 @@ struct SegmentedRangePicker<T: Hashable>: View {
                 .buttonStyle(.plain)
                 .disabled(!enabled)
                 .pointingHandCursor(enabled: enabled)
-                .help(!enabled ? (disabledHelp?(option) ?? "Portfolio history does not yet span this period") : help(label(option)))
+                .help(!enabled
+                    ? (disabledHelp?(option) ?? "Portfolio history does not yet span this period")
+                    : (optionHelp?(option) ?? help(label(option))))
             }
         }
         .padding(2)

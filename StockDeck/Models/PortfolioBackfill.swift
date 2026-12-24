@@ -80,15 +80,25 @@ enum PortfolioBackfill {
             }
         }
 
-        // Initialize fallback price per unit for EVERY holding so no holding is omitted on any date
+        // Exclude holdings with no price history from the reconstructed curve so
+        // missing history (e.g. an unsupported token) never injects $0 or stale
+        // avgPrice steps into historical dates.
+        let pricedHoldings = holdings.filter { !(symbolHistory[$0.symbol]?.isEmpty ?? true) }
+        guard !pricedHoldings.isEmpty else {
+            lock.lock()
+            cache[key] = []
+            lock.unlock()
+            return []
+        }
+
+        // Initialize fallback price per unit from each holding's earliest real
+        // history point so holdings that start mid-window are back-filled smoothly.
         var lastPrice: [String: Double] = [:]
         var historyIndex: [String: Int] = [:]
-        for h in holdings {
+        for h in pricedHoldings {
             let scale = (h.isJapaneseFund || StockService.codeToFundNameMap[h.symbol] != nil) ? 10000.0 : 1.0
             if let firstP = symbolHistory[h.symbol]?.first {
                 lastPrice[h.symbol] = firstP.price / scale
-            } else {
-                lastPrice[h.symbol] = h.avgPrice.isFinite ? h.avgPrice / scale : 0
             }
             historyIndex[h.symbol] = 0
         }
@@ -97,7 +107,7 @@ enum PortfolioBackfill {
         result.reserveCapacity(sortedDates.count)
 
         for date in sortedDates {
-            for h in holdings {
+            for h in pricedHoldings {
                 guard let points = symbolHistory[h.symbol] else { continue }
                 var idx = historyIndex[h.symbol] ?? 0
                 let scale = (h.isJapaneseFund || StockService.codeToFundNameMap[h.symbol] != nil) ? 10000.0 : 1.0
@@ -109,9 +119,8 @@ enum PortfolioBackfill {
             }
 
             var total = 0.0
-            for h in holdings {
-                let scale = (h.isJapaneseFund || StockService.codeToFundNameMap[h.symbol] != nil) ? 10000.0 : 1.0
-                let pricePerUnit = lastPrice[h.symbol] ?? (h.avgPrice.isFinite ? h.avgPrice / scale : 0)
+            for h in pricedHoldings {
+                guard let pricePerUnit = lastPrice[h.symbol] else { continue }
                 let rate = rateBySymbol[h.symbol].flatMap { $0.isFinite ? $0 : nil } ?? 1.0
                 let quantity = h.quantity.isFinite ? h.quantity : 0
                 let leverage = h.effectiveLeverage.isFinite ? h.effectiveLeverage : 1

@@ -388,6 +388,14 @@
 "Asset backtest: Simulates price performance of your current asset basket over each timeframe vs S&P 500, regardless of personal purchase dates. For your money-weighted return based on actual buy dates, see Your Actual Return (XIRR) below." = "Mô phỏng rổ tài sản: Đo lường biến động giá trong quá khứ của các mã bạn đang nắm giữ so với S&P 500, không phụ thuộc vào ngày mua thực tế. Để xem lợi nhuận thực tế theo dòng tiền, xem phần Lợi nhuận thực nhận (XIRR) bên dưới.";
 "Asset backtest — simulates past performance of your current asset basket vs S&P 500." = "Mô phỏng rổ tài sản — phản ánh biến động giá quá khứ của các tài sản hiện tại so với S&P 500.";
 "Timeline" = "Mốc thời gian";
+"Simulated" = "Mô phỏng";
+"Actual" = "Thực tế";
+"Simulated backtest" = "Mô phỏng rổ hiện tại";
+"Actual balance" = "Số dư thực tế";
+"Actual since %@" = "Thực tế từ %@";
+"%lld no cost" = "%lld thiếu giá vốn";
+"Simulates past value assuming today's holdings were held over the whole period using historical closing prices (not actual past account balance)." = "Mô phỏng giá trị quá khứ với giả định bạn giữ nguyên rổ tài sản hiện tại theo giá đóng cửa lịch sử (không phải số dư tài khoản thực tế trước đây).";
+"Actual daily recorded account value snapshots, including deposits and withdrawals." = "Số dư tài khoản thực tế được ghi nhận theo ngày, bao gồm cả biến động nạp/rút tiền.";
 
 /* Actual Return (XIRR) */
 "Your Actual Return (XIRR)" = "Lợi nhuận thực nhận (XIRR)";

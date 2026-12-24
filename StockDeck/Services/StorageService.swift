@@ -545,6 +545,11 @@ class StorageService: ObservableObject {
         didSet { scheduleSave() }
     }
 
+    /// Preferred Hero curve mode per portfolio scope ("Actual" or "Simulated").
+    @Published var portfolioHeroCurveModes: [String: String] = [:] {
+        didSet { scheduleSave() }
+    }
+
     /// Discord/Slack incoming webhook for mirroring notifications.
     @Published var discordWebhookURL: String = "" {
         didSet { scheduleSave() }
@@ -1140,6 +1145,14 @@ class StorageService: ObservableObject {
 
     func setPnlViewMode(_ modeRaw: String, for scopeKey: String) {
         portfolioPnlViewModes[scopeKey] = modeRaw
+    }
+
+    func heroCurveMode(for scopeKey: String) -> String? {
+        portfolioHeroCurveModes[scopeKey]
+    }
+
+    func setHeroCurveMode(_ modeRaw: String, for scopeKey: String) {
+        portfolioHeroCurveModes[scopeKey] = modeRaw
     }
 
     @Published var lastStockChartRange: String = "1M" {
@@ -2168,8 +2181,8 @@ class StorageService: ObservableObject {
             "PEPE", "WIF", "BONK", "FLOKI", "DOGS", "PNUT", "ORDI", "SATS",
             // Stablecoins & USD-pegged (BUSD is legacy but still mapped 1.0)
             "USDT", "USDC", "BUSD", "DAI", "TUSD", "FDUSD", "USDP", "PAXG", "USD",
-            // Binance liquid staking / ETH staking wrappers
-            "BETH", "WBETH"
+            // Binance liquid staking / ETH & SOL staking wrappers
+            "BETH", "WBETH", "BNSOL"
         ]
         let upper = symbol.uppercased()
         let clean = upper.hasSuffix("-USD") ? String(upper.dropLast(4)) : upper
@@ -2805,6 +2818,7 @@ class StorageService: ObservableObject {
         portfolioDailyPnlRanges = [:]
         portfolioMonthlyPnlRanges = [:]
         portfolioPnlViewModes = [:]
+        portfolioHeroCurveModes = [:]
         portfolioPositionSorts = [:]
         resetToDefaults()
         saveNow()
@@ -2888,6 +2902,7 @@ class StorageService: ObservableObject {
         var portfolioDailyPnlRanges: [String: String]?
         var portfolioMonthlyPnlRanges: [String: String]?
         var portfolioPnlViewModes: [String: String]?
+        var portfolioHeroCurveModes: [String: String]?
         var discordWebhookURL: String?
         var discordEnabled: Bool?
         var telegramEnabled: Bool?
@@ -2967,6 +2982,7 @@ class StorageService: ObservableObject {
             portfolioDailyPnlRanges: portfolioDailyPnlRanges,
             portfolioMonthlyPnlRanges: portfolioMonthlyPnlRanges,
             portfolioPnlViewModes: portfolioPnlViewModes,
+            portfolioHeroCurveModes: portfolioHeroCurveModes,
             discordWebhookURL: discordWebhookURL,
             discordEnabled: discordEnabled,
             telegramEnabled: telegramEnabled,
@@ -3099,6 +3115,7 @@ class StorageService: ObservableObject {
         portfolioDailyPnlRanges = decoded.portfolioDailyPnlRanges ?? [:]
         portfolioMonthlyPnlRanges = decoded.portfolioMonthlyPnlRanges ?? [:]
         portfolioPnlViewModes = decoded.portfolioPnlViewModes ?? [:]
+        portfolioHeroCurveModes = decoded.portfolioHeroCurveModes ?? [:]
         discordWebhookURL = decoded.discordWebhookURL ?? ""
         discordEnabled = decoded.discordEnabled ?? false
         telegramEnabled = decoded.telegramEnabled ?? false

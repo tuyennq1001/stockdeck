@@ -882,17 +882,14 @@ struct PortfolioWindowView: View {
     // MARK: - Detail Views
 
     @ViewBuilder private var portfolioDetail: some View {
-        switch selection {
-        case .portfolio(let id):
-            NavigationStack(path: $portfolioPath) {
-                PortfolioOverview(scope: .portfolio(id), stockService: stockService)
-                    .id(id)
+        let targetScope: PortfolioScope = {
+            if case .portfolio(let id) = selection {
+                return .portfolio(id)
             }
-        default:
-            NavigationStack(path: $portfolioPath) {
-                PortfolioOverview(scope: .all, stockService: stockService)
-                    .id("all")
-            }
+            return .all
+        }()
+        NavigationStack(path: $portfolioPath) {
+            PortfolioOverview(scope: targetScope, stockService: stockService)
         }
     }
 

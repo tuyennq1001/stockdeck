@@ -229,6 +229,7 @@ struct PortfolioOverview: View {
     @State private var sortAscending: Bool = false
     @State private var showColumnCustomizer = false
     @State private var chartRange: ChartRange = .all
+    @State private var heroCurveMode: HeroCurveMode = .snapshots
     @State private var pnlViewMode: PnlViewMode = .daily
     @State private var dailyPnlRange: DailyPnlRange = .threeMonths
     @State private var monthlyPnlRange: MonthlyPnlRange = .threeYears
@@ -295,6 +296,12 @@ struct PortfolioOverview: View {
             pnlViewMode = mode
         } else {
             pnlViewMode = .daily
+        }
+        if let savedHero = storageService.heroCurveMode(for: key),
+           let mode = HeroCurveMode(rawValue: savedHero) {
+            heroCurveMode = mode
+        } else {
+            heroCurveMode = .snapshots
         }
     }
 
@@ -600,6 +607,12 @@ struct PortfolioOverview: View {
         .onChange(of: pnlViewMode) { _, newMode in
             storageService.setPnlViewMode(newMode.rawValue, for: scopeKey)
         }
+        .onChange(of: scope) { _, newScope in
+            activeCurrentPage = 1
+            positionViewTab = .active
+            viewModel.scope = newScope
+            viewModel.scopeChanged()
+        }
         .onChange(of: scopeKey) { _, newKey in
             if let savedRaw = storageService.chartRange(for: newKey),
                let range = ChartRange(rawValue: savedRaw),
@@ -660,8 +673,24 @@ struct PortfolioOverview: View {
 
     private var heroCard: some View {
         let perf = cachedPerformance
-        let ds = displaySeries
-        let useRealAllTime = chartRange == .all
+        let allSnapshots = viewModel.snapshotSeries(
+            for: .all,
+            storageServiceOverride: storageService,
+            scopeOverride: scope
+        )
+        let hasSnapshots = allSnapshots.count >= 2
+        let earliestSnap = allSnapshots.first?.date
+        let activeMode: HeroCurveMode = hasSnapshots ? heroCurveMode : .backtest
+        let isSnapshotMode = activeMode == .snapshots
+        let ds: [ValuePoint] = {
+            guard isSnapshotMode else { return displaySeries }
+            guard chartRange != .all,
+                  let cutoff = chartRange.startDate().map({ Calendar.current.startOfDay(for: $0) }) else {
+                return allSnapshots
+            }
+            return allSnapshots.filter { $0.date >= cutoff }
+        }()
+        let useRealAllTime = !isSnapshotMode && chartRange == .all
         let periodValue: Double
         let periodPercent: Double
         let periodLabel: String
@@ -670,6 +699,10 @@ struct PortfolioOverview: View {
             periodValue = totalPnl
             periodPercent = totalPnlPercent
             periodLabel = "all-time"
+        } else if isSnapshotMode {
+            periodValue = PortfolioPeriodChange.value(ds) ?? dayChangeValue
+            periodPercent = PortfolioPeriodChange.percent(ds) ?? dayChangePercent
+            periodLabel = PortfolioPeriodChange.percent(ds) != nil ? chartRange.changeLabel : "today"
         } else if let p = chartRange.performancePeriod, let perfPct = perf.portfolio[p] ?? nil {
             periodPercent = perfPct
             periodValue = totalValue * (perfPct / 100.0)
@@ -687,14 +720,62 @@ struct PortfolioOverview: View {
         } else {
             pillText = String(format: "%+.\(decimals)f%% %@", periodPercent, periodLabel)
         }
+
+        let curveBadgeText: String = {
+            if isSnapshotMode {
+                if let since = earliestSnap {
+                    let dateStr = since.formatted(.dateTime.day().month(.abbreviated))
+                    return String(localized: "Actual since \(dateStr)")
+                }
+                return String(localized: "Actual balance")
+            }
+            return String(localized: "Simulated backtest")
+        }()
+        let curveBadgeHelpKey: LocalizedStringKey = isSnapshotMode
+            ? "Actual daily recorded account value snapshots, including deposits and withdrawals."
+            : "Simulates past value assuming today's holdings were held over the whole period using historical closing prices (not actual past account balance)."
         
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top) {
+                HStack(alignment: .center, spacing: 8) {
                     SectionLabel("Total value")
+                    HStack(spacing: 4) {
+                        Image(systemName: isSnapshotMode ? "checkmark.shield" : "clock.arrow.circlepath")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(curveBadgeText)
+                            .font(DS.micro.weight(.medium))
+                    }
+                    .foregroundStyle(isSnapshotMode ? DS.up : DS.inkSecondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill((isSnapshotMode ? DS.up : DS.inkTertiary).opacity(0.12)))
+                    .animation(nil, value: isSnapshotMode)
+                    CardInfoButton(tooltip: curveBadgeHelpKey)
                     Spacer()
-                    if !ds.isEmpty { rangePicker }
+                    if hasSnapshots {
+                        SegmentedRangePicker(
+                            options: HeroCurveMode.allCases,
+                            label: { String(localized: String.LocalizationValue($0.rawValue)) },
+                            selection: Binding(
+                                get: { heroCurveMode },
+                                set: { newMode in
+                                    heroCurveMode = newMode
+                                    storageService.setHeroCurveMode(newMode.rawValue, for: scopeKey)
+                                }
+                            ),
+                            optionHelp: { mode in
+                                switch mode {
+                                case .backtest:
+                                    return String(localized: "Simulates past value assuming today's holdings were held over the whole period using historical closing prices (not actual past account balance).")
+                                case .snapshots:
+                                    return String(localized: "Actual daily recorded account value snapshots, including deposits and withdrawals.")
+                                }
+                            }
+                        )
+                    }
+                    if hasSnapshots || viewModel.activeSymbolsCount > 0 || !ds.isEmpty { rangePicker }
                 }
+                .zIndex(10)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(StorageService.formatAmount(totalValue, symbol: currencySymbol, decimals: storageService.amountDecimals))
                         .font(DS.display).tracking(-0.5)
@@ -717,14 +798,16 @@ struct PortfolioOverview: View {
                             .foregroundStyle(DS.pnlColor(totalPnl))
                     }
                 }
+                .animation(nil, value: isSnapshotMode)
             }
             .padding(.horizontal, 24)
             .padding(.top, 22)
             .padding(.bottom, 14)
+            .zIndex(10)
 
             PortfolioHeroChartView(
                 points: ds,
-                seriesRevision: viewModel.historyRevision,
+                seriesRevision: isSnapshotMode ? ds.count : viewModel.historyRevision,
                 chartRange: chartRange,
                 currencySymbol: currencySymbol,
                 amountDecimals: storageService.amountDecimals
@@ -819,10 +902,14 @@ struct PortfolioOverview: View {
                 label: "Unrealized P&L",
                 value: StorageService.formatAmount(totalPnl, symbol: currencySymbol, decimals: storageService.amountDecimals, signed: true),
                 secondaryValue: secFmt(totalPnl),
-                caption: String(format: "%+.\(decimals)f%% · %d active", totalPnlPercent, activeSymbolsCount),
+                caption: viewModel.missingCostLotsCount > 0
+                    ? String(format: "%+.\(decimals)f%% · %d active · %d no cost", totalPnlPercent, activeSymbolsCount, viewModel.missingCostLotsCount)
+                    : String(format: "%+.\(decimals)f%% · %d active", totalPnlPercent, activeSymbolsCount),
                 captionTint: DS.pnlColor(totalPnl),
                 valueTint: DS.pnlColor(totalPnl),
-                help: "Floating profit/loss of currently active positions"
+                help: viewModel.missingCostLotsCount > 0
+                    ? "Floating profit/loss across lots with known cost basis (\(viewModel.missingCostLotsCount) lot(s) missing cost basis excluded)."
+                    : "Floating profit/loss of currently active positions"
             )
 
             StatTile(
@@ -1603,7 +1690,6 @@ private struct PortfolioHeroChartView: View, Equatable {
                     chartRange: chartRange
                 )
             }
-            .id(chartRange)
         }
     }
 }
@@ -2290,7 +2376,11 @@ private struct PositionSummaryRow: View {
     }
 
     private var hasKnownCostBasis: Bool {
-        aggregate?.hasCostBasis ?? holdings.allSatisfy { $0.holding.hasKnownCostBasis }
+        aggregate?.hasCostBasis ?? holdings.contains { $0.holding.hasKnownCostBasis }
+    }
+
+    private var missingCostLotsCount: Int {
+        aggregate?.missingCostLotsCount ?? holdings.filter { !$0.holding.hasKnownCostBasis }.count
     }
 
     private var amountDec: Int { valueDecimals >= 0 ? valueDecimals : 2 }
@@ -2386,6 +2476,7 @@ private struct PositionSummaryRow: View {
                 Text(StorageService.formatAmount(totalNativeCost, symbol: nativeCurrencySymbol, decimals: amountDec))
                     .font(DS.figure).foregroundStyle(DS.ink)
                     .frame(minWidth: PositionColumnWidth.amountMin, idealWidth: 120, maxWidth: 160, alignment: .trailing)
+                    .help(missingCostLotsCount > 0 ? "Excludes \(missingCostLotsCount) lot(s) missing cost basis" : "")
             } else {
                 Text("—")
                     .font(DS.figure).foregroundStyle(DS.inkTertiary)
@@ -2415,6 +2506,7 @@ private struct PositionSummaryRow: View {
                     )
                 }
                 .frame(minWidth: PositionColumnWidth.amountMin, idealWidth: 120, maxWidth: 160, alignment: .trailing)
+                .help(missingCostLotsCount > 0 ? "Excludes \(missingCostLotsCount) lot(s) missing cost basis" : "")
             } else {
                 Text("—")
                     .font(DS.figure).foregroundStyle(DS.inkTertiary)

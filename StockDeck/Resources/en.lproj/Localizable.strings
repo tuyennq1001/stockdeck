@@ -369,6 +369,14 @@
 "Asset backtest: Simulates price performance of your current asset basket over each timeframe vs S&P 500, regardless of personal purchase dates. For your money-weighted return based on actual buy dates, see Your Actual Return (XIRR) below." = "Asset backtest: Simulates price performance of your current asset basket over each timeframe vs S&P 500, regardless of personal purchase dates. For your money-weighted return based on actual buy dates, see Your Actual Return (XIRR) below.";
 "Asset backtest — simulates past performance of your current asset basket vs S&P 500." = "Asset backtest — simulates past performance of your current asset basket vs S&P 500.";
 "Timeline" = "Timeline";
+"Simulated" = "Simulated";
+"Actual" = "Actual";
+"Simulated backtest" = "Simulated backtest";
+"Actual balance" = "Actual balance";
+"Actual since %@" = "Actual since %@";
+"%lld no cost" = "%lld no cost";
+"Simulates past value assuming today's holdings were held over the whole period using historical closing prices (not actual past account balance)." = "Simulates past value assuming today's holdings were held over the whole period using historical closing prices (not actual past account balance).";
+"Actual daily recorded account value snapshots, including deposits and withdrawals." = "Actual daily recorded account value snapshots, including deposits and withdrawals.";
 
 /* Actual Return (XIRR) */
 "Your Actual Return (XIRR)" = "Your Actual Return (XIRR)";

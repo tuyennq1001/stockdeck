@@ -68,21 +68,18 @@ final class PortfolioSnapshotTests: XCTestCase {
     }
 
     /// A symbol with mixed lots — one with a known cost basis and one synced
-    /// without an order history (avgPrice = .nan) — has an unknowable cost for
-    /// the symbol as a whole. Its cost and P&L must be excluded entirely so the
-    /// total never counts the partially-known lot's profit; only the real market
-    /// value counts (regression for the menu-bar Total P&L).
-    func testMixedCostBasisExcludesWholeSymbolCostAndPnl() {
+    /// without an order history (avgPrice = .nan) — counts market value for
+    /// both lots, while cost and P&L include only the lot with known basis.
+    func testMixedCostBasisCountsKnownLotOnly() {
         let withCost = Holding(symbol: "BTC-USD", quantity: 0.02, avgPrice: 64000)
         let missingCost = Holding(symbol: "BTC-USD", quantity: 0.11, avgPrice: .nan)
         let totals = PortfolioValuation.totals([
             PortfolioValuation.Input(holding: withCost, price: 87000, rate: 1, costRate: 1),
             PortfolioValuation.Input(holding: missingCost, price: 87000, rate: 1, costRate: 1),
         ])
-        // Value counts both lots (real market value); cost and P&L are unknown.
         XCTAssertEqual(totals.value, 87000 * 0.13, accuracy: 1e-9)
-        XCTAssertEqual(totals.cost, 0, accuracy: 1e-9)
-        XCTAssertEqual(totals.pnl, 0, accuracy: 1e-9)
+        XCTAssertEqual(totals.cost, 64000 * 0.02, accuracy: 1e-9)
+        XCTAssertEqual(totals.pnl, (87000 - 64000) * 0.02, accuracy: 1e-9)
     }
 
     /// Distinct symbols keep independent all-or-nothing gating: a symbol with a
@@ -113,20 +110,28 @@ final class PortfolioSnapshotTests: XCTestCase {
         XCTAssertEqual(t.pnl, expectedPnl, accuracy: 1e-9)
     }
 
-    /// Regression for the grouped holding row in the sidebar: a symbol with
-    /// mixed lots (one known, one NaN) must show 0 cost and 0 P&L, never the
-    /// partially-known lot's profit — exactly like the menu bar total.
-    func testNativeTotalsMixedCostBasisExcludesSymbolPnl() {
+    /// A symbol with mixed lots (one known, one NaN) keeps full market value
+    /// while summing cost and P&L across the lots that carry a known basis.
+    func testNativeTotalsMixedCostBasisCountsKnownLotOnly() {
         let holdings = [
             Holding(symbol: "BTC-USD", quantity: 0.02115334, avgPrice: 64692.880018),
             Holding(symbol: "BTC-USD", quantity: 0.11058345, avgPrice: .nan),
         ]
         let t = PortfolioValuation.nativeTotals(holdings: holdings, currentPrice: 60000)
-        // Market value is real and kept.
         XCTAssertEqual(t.value, 60000 * 0.13173679, accuracy: 1e-6)
-        // Cost & P&L are unknowable for the symbol as a whole.
-        XCTAssertEqual(t.cost, 0, accuracy: 1e-9)
-        XCTAssertEqual(t.pnl, 0, accuracy: 1e-9)
+        let expectedCost = 64692.880018 * 0.02115334
+        let expectedPnl = (60000 - 64692.880018) * 0.02115334
+        XCTAssertEqual(t.cost, expectedCost, accuracy: 1e-6)
+        XCTAssertEqual(t.pnl, expectedPnl, accuracy: 1e-6)
+    }
+
+    func testWeightedAveragePriceUsesKnownLotsOnly() {
+        let holdings = [
+            Holding(symbol: "BTC-USD", quantity: 2, avgPrice: 50000),
+            Holding(symbol: "BTC-USD", quantity: 1, avgPrice: .nan),
+        ]
+        XCTAssertEqual(HoldingLotAggregation.weightedAveragePrice(holdings), 50000, accuracy: 1e-6)
+        XCTAssertEqual(HoldingLotAggregation.weightedAveragePrice([Holding(symbol: "ETH-USD", quantity: 1, avgPrice: .nan)]), 0, accuracy: 1e-9)
     }
 
     /// A single fully-unknown holding (e.g. a Binance balance without order
