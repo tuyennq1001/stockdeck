@@ -2389,10 +2389,94 @@ class StorageService: ObservableObject {
         guard sourcePortfolioId != targetPortfolioId,
               let sIndex = portfolios.firstIndex(where: { $0.id == sourcePortfolioId }),
               let tIndex = portfolios.firstIndex(where: { $0.id == targetPortfolioId }),
+              !portfolios[sIndex].isReadOnly,
+              !portfolios[tIndex].isReadOnly,
               let hIndex = portfolios[sIndex].holdings.firstIndex(where: { $0.id == holdingId })
         else { return }
         let holding = portfolios[sIndex].holdings.remove(at: hIndex)
         portfolios[tIndex].holdings.append(holding)
+    }
+
+    /// Moves every active lot matching `symbol` (by canonical symbol) from
+    /// `sourcePortfolioId` to `targetPortfolioId`, keeping each lot's metadata
+    /// intact and recording one `TRANSFER_OUT` / `TRANSFER_IN` transaction pair
+    /// using the regular-session close price (`transferPrice`) or weighted avg
+    /// cost fallback. Returns the number of lots moved.
+    @discardableResult
+    func movePosition(
+        symbol: String,
+        from sourcePortfolioId: UUID,
+        to targetPortfolioId: UUID,
+        transferPrice: Double? = nil,
+        transferDate: Date = Date()
+    ) -> Int {
+        guard sourcePortfolioId != targetPortfolioId,
+              let sIndex = portfolios.firstIndex(where: { $0.id == sourcePortfolioId }),
+              let tIndex = portfolios.firstIndex(where: { $0.id == targetPortfolioId }),
+              !portfolios[sIndex].isReadOnly,
+              !portfolios[tIndex].isReadOnly
+        else { return 0 }
+
+        let canonical = StockService.canonicalSymbol(for: symbol)
+        let movedHoldings = portfolios[sIndex].holdings.filter {
+            StockService.canonicalSymbol(for: $0.symbol) == canonical
+        }
+        guard !movedHoldings.isEmpty else { return 0 }
+
+        let sourceName = portfolios[sIndex].name
+        let targetName = portfolios[tIndex].name
+
+        portfolios[sIndex].holdings.removeAll {
+            StockService.canonicalSymbol(for: $0.symbol) == canonical
+        }
+        portfolios[tIndex].holdings.append(contentsOf: movedHoldings)
+
+        let repSymbol = movedHoldings[0].symbol.uppercased()
+        let currency = StockService.detectedCurrency(for: repSymbol)
+        let uniqueAccounts = Set(movedHoldings.compactMap { normalizedAccount($0.account) })
+        let txAccount = uniqueAccounts.count == 1 ? uniqueAccounts.first : nil
+
+        let resolvedPrice: Double = {
+            if let p = transferPrice, p.isFinite, p > 0 { return p }
+            let weighted = HoldingLotAggregation.weightedAveragePrice(movedHoldings)
+            return (weighted.isFinite && weighted > 0) ? weighted : 0
+        }()
+
+        let scale = StockService.isJapaneseMutualFund(repSymbol) ? 10000.0 : 1.0
+        let netQty = HoldingLotAggregation.totalQuantity(movedHoldings)
+        let txQty = abs(netQty)
+
+        if txQty > 1e-12 {
+            let txAmount = (txQty * resolvedPrice) / scale
+            let outTx = Transaction(
+                date: transferDate,
+                symbol: repSymbol,
+                type: .transferOut,
+                quantity: txQty,
+                price: resolvedPrice,
+                amount: txAmount,
+                currency: currency,
+                account: txAccount,
+                notes: "Moved to \(targetName)"
+            )
+            let inTx = Transaction(
+                date: transferDate,
+                symbol: repSymbol,
+                type: .transferIn,
+                quantity: txQty,
+                price: resolvedPrice,
+                amount: txAmount,
+                currency: currency,
+                account: txAccount,
+                notes: "Moved from \(sourceName)"
+            )
+            portfolios[sIndex].transactions.append(outTx)
+            portfolios[sIndex].transactions.sort { $0.date > $1.date }
+            portfolios[tIndex].transactions.append(inTx)
+            portfolios[tIndex].transactions.sort { $0.date > $1.date }
+        }
+
+        return movedHoldings.count
     }
 
 

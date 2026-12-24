@@ -25,6 +25,7 @@ struct HoldingDetailView: View {
     @State private var showAlert = false
     @State private var confirmDeleteLot: ValuedHolding? = nil
     @State private var targetCloseLot: TargetCloseLot? = nil
+    @State private var targetMovePosition: TargetMovePosition? = nil
     @State private var selectedNewsArticle: NewsArticle? = nil
     @State private var expandedClosedTradeIds: Set<String> = []
     @State private var expandedTxIds: Set<String> = []
@@ -90,6 +91,20 @@ struct HoldingDetailView: View {
                         color: DS.brand)
                 }
                 if isEditableScope && !isPortfolioReadOnly {
+                    if canMovePosition {
+                        Button {
+                            targetMovePosition = TargetMovePosition(
+                                portfolioId: portfolioId,
+                                symbol: holding.symbol,
+                                quote: liveQuote
+                            )
+                        } label: {
+                            Image(systemName: "arrow.right.arrow.left").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.inkSecondary)
+                        }
+                        .buttonStyle(.plain)
+                        .pointingHandCursor()
+                        .help("Move position to another portfolio")
+                    }
                     Button { editHoldingAction.perform(portfolioId, holding) } label: {
                         Image(systemName: "pencil").font(.system(size: 12, weight: .medium)).foregroundStyle(DS.inkSecondary)
                     }
@@ -176,6 +191,17 @@ struct HoldingDetailView: View {
             .environmentObject(storageService)
             .environmentObject(stockService)
         }
+        .sheet(item: $targetMovePosition) { target in
+            MovePositionSheet(
+                portfolioId: target.portfolioId,
+                symbol: target.symbol,
+                quote: target.quote,
+                onDismiss: { targetMovePosition = nil },
+                onMoved: { dismiss() }
+            )
+            .environmentObject(storageService)
+            .environmentObject(stockService)
+        }
         .sheet(isPresented: $showAlert) {
             PriceAlertSheet(symbol: holding.symbol) { showAlert = false }
                 .environmentObject(stockService).environmentObject(storageService)
@@ -214,6 +240,11 @@ struct HoldingDetailView: View {
     /// no-ops for read-only holdings.
     private var isPortfolioReadOnly: Bool {
         storageService.portfolios.first(where: { $0.id == portfolioId })?.isReadOnly ?? false
+    }
+
+    private var canMovePosition: Bool {
+        guard isEditableScope, !isPortfolioReadOnly else { return false }
+        return storageService.portfolios.contains { !$0.isReadOnly && $0.id != portfolioId }
     }
 
     private var showsPortfolioColumn: Bool {
