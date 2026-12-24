@@ -555,6 +555,16 @@ class StorageService: ObservableObject {
         didSet { scheduleSave() }
     }
 
+    /// Preferred Performance & Benchmark mode per portfolio scope ("TWR" or "Backtest").
+    @Published var portfolioBenchmarkModes: [String: String] = [:] {
+        didSet { scheduleSave() }
+    }
+
+    /// Preferred XIRR range per portfolio scope ("1Y", "3Y", "5Y", "10Y", "All").
+    @Published var portfolioXIRRRanges: [String: String] = [:] {
+        didSet { scheduleSave() }
+    }
+
     /// Discord/Slack incoming webhook for mirroring notifications.
     @Published var discordWebhookURL: String = "" {
         didSet { scheduleSave() }
@@ -1166,6 +1176,22 @@ class StorageService: ObservableObject {
 
     func setPnlChartStyle(_ styleRaw: String, for scopeKey: String) {
         portfolioPnlChartStyles[scopeKey] = styleRaw
+    }
+
+    func benchmarkMode(for scopeKey: String) -> String? {
+        portfolioBenchmarkModes[scopeKey]
+    }
+
+    func setBenchmarkMode(_ modeRaw: String, for scopeKey: String) {
+        portfolioBenchmarkModes[scopeKey] = modeRaw
+    }
+
+    func xirrRange(for scopeKey: String) -> String? {
+        portfolioXIRRRanges[scopeKey]
+    }
+
+    func setXIRRRange(_ rangeRaw: String, for scopeKey: String) {
+        portfolioXIRRRanges[scopeKey] = rangeRaw
     }
 
     @Published var lastStockChartRange: String = "1M" {
@@ -2833,6 +2859,8 @@ class StorageService: ObservableObject {
         portfolioPnlViewModes = [:]
         portfolioHeroCurveModes = [:]
         portfolioPnlChartStyles = [:]
+        portfolioBenchmarkModes = [:]
+        portfolioXIRRRanges = [:]
         portfolioPositionSorts = [:]
         resetToDefaults()
         saveNow()
@@ -2918,6 +2946,8 @@ class StorageService: ObservableObject {
         var portfolioPnlViewModes: [String: String]?
         var portfolioHeroCurveModes: [String: String]?
         var portfolioPnlChartStyles: [String: String]?
+        var portfolioBenchmarkModes: [String: String]?
+        var portfolioXIRRRanges: [String: String]?
         var discordWebhookURL: String?
         var discordEnabled: Bool?
         var telegramEnabled: Bool?
@@ -2999,6 +3029,8 @@ class StorageService: ObservableObject {
             portfolioPnlViewModes: portfolioPnlViewModes,
             portfolioHeroCurveModes: portfolioHeroCurveModes,
             portfolioPnlChartStyles: portfolioPnlChartStyles,
+            portfolioBenchmarkModes: portfolioBenchmarkModes,
+            portfolioXIRRRanges: portfolioXIRRRanges,
             discordWebhookURL: discordWebhookURL,
             discordEnabled: discordEnabled,
             telegramEnabled: telegramEnabled,
@@ -3133,6 +3165,8 @@ class StorageService: ObservableObject {
         portfolioPnlViewModes = decoded.portfolioPnlViewModes ?? [:]
         portfolioHeroCurveModes = decoded.portfolioHeroCurveModes ?? [:]
         portfolioPnlChartStyles = decoded.portfolioPnlChartStyles ?? [:]
+        portfolioBenchmarkModes = decoded.portfolioBenchmarkModes ?? [:]
+        portfolioXIRRRanges = decoded.portfolioXIRRRanges ?? [:]
         discordWebhookURL = decoded.discordWebhookURL ?? ""
         discordEnabled = decoded.discordEnabled ?? false
         telegramEnabled = decoded.telegramEnabled ?? false

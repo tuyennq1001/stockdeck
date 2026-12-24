@@ -369,6 +369,13 @@
 "Asset backtest: Simulates price performance of your current asset basket over each timeframe vs S&P 500, regardless of personal purchase dates. For your money-weighted return based on actual buy dates, see Your Actual Return (XIRR) below." = "Asset backtest: Simulates price performance of your current asset basket over each timeframe vs S&P 500, regardless of personal purchase dates. For your money-weighted return based on actual buy dates, see Your Actual Return (XIRR) below.";
 "Asset backtest — simulates past performance of your current asset basket vs S&P 500." = "Asset backtest — simulates past performance of your current asset basket vs S&P 500.";
 "Timeline" = "Timeline";
+"TWR" = "TWR";
+"Backtest" = "Backtest";
+"Time-weighted return (TWR): Links daily sub-period returns from your real transactions (including closed trades) while removing deposit/withdrawal timing effects. Uses current FX rates when historical FX is unavailable." = "Time-weighted return (TWR): Links daily sub-period returns from your real transactions (including closed trades) while removing deposit/withdrawal timing effects. Uses current FX rates when historical FX is unavailable.";
+"Time-weighted return (TWR) from real transactions vs S&P 500 (uses current FX rates)." = "Time-weighted return (TWR) from real transactions vs S&P 500 (uses current FX rates).";
+"Excludes: %@" = "Excludes: %@";
+"Annualized, money-weighted, based on your actual buy/sell dates and real cost — includes open and closed positions." = "Annualized, money-weighted, based on your actual buy/sell dates and real cost — includes open and closed positions.";
+"%lld position(s)/trade(s) missing dates or cost excluded." = "%lld position(s)/trade(s) missing dates or cost excluded.";
 "Simulated" = "Simulated";
 "Actual" = "Actual";
 "Simulated backtest" = "Simulated backtest";

@@ -243,6 +243,8 @@ struct PortfolioOverview: View {
     @State private var showColumnCustomizer = false
     @State private var chartRange: ChartRange = .all
     @State private var heroCurveMode: HeroCurveMode = .snapshots
+    @State private var benchmarkMode: BenchmarkMode = .twr
+    @State private var xirrRange: XIRRRange = .all
     @State private var pnlViewMode: PnlViewMode = .daily
     @State private var pnlChartStyle: PnlChartStyle = .bars
     @State private var dailyPnlRange: DailyPnlRange = .threeMonths
@@ -322,6 +324,19 @@ struct PortfolioOverview: View {
             pnlChartStyle = style
         } else {
             pnlChartStyle = .bars
+        }
+        if let savedBench = storageService.benchmarkMode(for: key),
+           let mode = BenchmarkMode(rawValue: savedBench) {
+            benchmarkMode = mode
+        } else {
+            benchmarkMode = .twr
+        }
+        if let savedXIRR = storageService.xirrRange(for: key),
+           let range = XIRRRange(rawValue: savedXIRR),
+           viewModel.isXIRRRangeAvailable(range) {
+            xirrRange = range
+        } else {
+            xirrRange = .all
         }
     }
 
@@ -650,13 +665,14 @@ struct PortfolioOverview: View {
             }
         }
         .task(id: symbols) {
-            // On window open: only the daily 10y series per symbol (the base the
-            // estimated curve and benchmark are built from). The monthly "max"
-            // series is derived locally from it; long-range data is fetched
-            // lazily when the matching chart range is actually selected.
+            // On window open: fetch 10y daily series for active holdings AND
+            // any symbols referenced in transactions (closed-out positions)
+            // so transaction-based TWR has real historical prices.
+            let txSyms = viewModel.transactionSymbols
+            let allNeeded = Array(Set(symbols + txSyms)).sorted()
             await withTaskGroup(of: Void.self) { group in
                 group.addTask { await stockService.ensurePriceHistory(for: "^GSPC") }
-                for symbol in symbols {
+                for symbol in allNeeded {
                     let s = symbol
                     group.addTask { await stockService.ensurePriceHistory(for: s) }
                 }
@@ -989,11 +1005,18 @@ struct PortfolioOverview: View {
 
     private var performanceMatrixCard: some View {
         let perf = cachedPerformance
+        let twr = viewModel.cachedTWR ?? .empty
         return PerformanceMatrixCardView(
             title: title,
             decimals: decimals,
             portfolioPerf: perf.portfolio,
-            spxPerf: perf.spx
+            spxPerf: perf.spx,
+            twrResult: twr,
+            selectedMode: benchmarkMode,
+            onSelectMode: { mode in
+                benchmarkMode = mode
+                storageService.setBenchmarkMode(mode.rawValue, for: scopeKey)
+            }
         )
         .equatable()
     }
@@ -1078,10 +1101,18 @@ struct PortfolioOverview: View {
     }
 
     private var moneyWeightedReturnCard: some View {
-        MoneyWeightedReturnCardView(
+        let activeRange: XIRRRange = viewModel.isXIRRRangeAvailable(xirrRange) ? xirrRange : .all
+        let res = viewModel.moneyWeightedResults[activeRange] ?? moneyWeightedComparison
+        return MoneyWeightedReturnCardView(
             decimals: decimals,
-            res: moneyWeightedComparison,
-            totalHoldingsCount: portfolios.flatMap({ $0.holdings }).count
+            res: res,
+            totalHoldingsCount: portfolios.flatMap({ $0.holdings }).count,
+            selectedRange: activeRange,
+            isRangeAvailable: { viewModel.isXIRRRangeAvailable($0) },
+            onSelectRange: { range in
+                xirrRange = range
+                storageService.setXIRRRange(range.rawValue, for: scopeKey)
+            }
         )
         .equatable()
     }
@@ -1440,20 +1471,77 @@ private struct PerformanceMatrixCardView: View, Equatable {
     let decimals: Int
     let portfolioPerf: [PortfolioOverview.PerformancePeriod: Double?]
     let spxPerf: [PortfolioOverview.PerformancePeriod: Double?]
+    let twrResult: PortfolioTWR.Result
+    let selectedMode: BenchmarkMode
+    let onSelectMode: (BenchmarkMode) -> Void
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.title == rhs.title &&
         lhs.decimals == rhs.decimals &&
         lhs.portfolioPerf == rhs.portfolioPerf &&
-        lhs.spxPerf == rhs.spxPerf
+        lhs.spxPerf == rhs.spxPerf &&
+        lhs.twrResult == rhs.twrResult &&
+        lhs.selectedMode == rhs.selectedMode
+    }
+
+    private var activeMode: BenchmarkMode {
+        twrResult.hasTransactions ? selectedMode : .backtest
+    }
+
+    private var activeTooltip: LocalizedStringKey {
+        activeMode == .twr
+            ? "Time-weighted return (TWR): Links daily sub-period returns from your real transactions (including closed trades) while removing deposit/withdrawal timing effects. Uses current FX rates when historical FX is unavailable."
+            : "Asset backtest: Simulates price performance of your current asset basket over each timeframe vs S&P 500, regardless of personal purchase dates. For your money-weighted return based on actual buy dates, see Your Actual Return (XIRR) below."
+    }
+
+    private var activeRows: [PortfolioOverview.PerformancePeriod: Double?] {
+        activeMode == .twr ? twrResult.returns : portfolioPerf
+    }
+
+    private var exclusionText: String? {
+        guard activeMode == .twr, twrResult.hasAnyExclusion else { return nil }
+        var parts: [String] = []
+        if !twrResult.excludedPortfolios.isEmpty {
+            parts.append(twrResult.excludedPortfolios.joined(separator: ", "))
+        }
+        if !twrResult.mismatchedSymbols.isEmpty {
+            parts.append("\(twrResult.mismatchedSymbols.count) qty mismatch (\(twrResult.mismatchedSymbols.prefix(5).joined(separator: ", "))\(twrResult.mismatchedSymbols.count > 5 ? "…" : ""))")
+        }
+        if !twrResult.unpricedSymbols.isEmpty {
+            parts.append("\(twrResult.unpricedSymbols.count) no price history")
+        }
+        guard !parts.isEmpty else { return nil }
+        return String(format: String(localized: "Excludes: %@"), parts.joined(separator: " · "))
     }
 
     var body: some View {
-        Card(
-            title: "Performance & Benchmark",
-            tooltip: "Asset backtest: Simulates price performance of your current asset basket over each timeframe vs S&P 500, regardless of personal purchase dates. For your money-weighted return based on actual buy dates, see Your Actual Return (XIRR) below."
-        ) {
+        Card {
             VStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    SectionLabel("Performance & Benchmark")
+                    CardInfoButton(tooltip: activeTooltip)
+                    Spacer()
+                    if twrResult.hasTransactions {
+                        SegmentedRangePicker(
+                            options: BenchmarkMode.allCases,
+                            label: { String(localized: String.LocalizationValue($0.rawValue)) },
+                            selection: Binding(
+                                get: { activeMode },
+                                set: { onSelectMode($0) }
+                            ),
+                            optionHelp: { mode in
+                                switch mode {
+                                case .twr:
+                                    return String(localized: "Time-weighted return (TWR): Links daily sub-period returns from your real transactions (including closed trades) while removing deposit/withdrawal timing effects. Uses current FX rates when historical FX is unavailable.")
+                                case .backtest:
+                                    return String(localized: "Asset backtest: Simulates price performance of your current asset basket over each timeframe vs S&P 500, regardless of personal purchase dates. For your money-weighted return based on actual buy dates, see Your Actual Return (XIRR) below.")
+                                }
+                            }
+                        )
+                    }
+                }
+                .zIndex(10)
+
                 HStack(spacing: 0) {
                     Text("Timeline")
                         .font(DS.micro)
@@ -1485,7 +1573,7 @@ private struct PerformanceMatrixCardView: View, Equatable {
                     .frame(width: 140, alignment: .leading)
 
                     ForEach(PortfolioOverview.PerformancePeriod.allCases) { period in
-                        let pct = portfolioPerf[period] ?? nil
+                        let pct = activeRows[period] ?? nil
                         if let pct {
                             Text(String(format: "%+.\(decimals)f%%", pct))
                                 .font(DS.figure.monospacedDigit())
@@ -1532,9 +1620,18 @@ private struct PerformanceMatrixCardView: View, Equatable {
 
                 Divider().overlay(DS.hairline.opacity(0.5))
 
-                Text("Asset backtest — simulates past performance of your current asset basket vs S&P 500.")
-                    .font(DS.micro)
-                    .foregroundStyle(DS.inkTertiary)
+                VStack(spacing: 2) {
+                    Text(activeMode == .twr
+                         ? "Time-weighted return (TWR) from real transactions vs S&P 500 (uses current FX rates)."
+                         : "Asset backtest — simulates past performance of your current asset basket vs S&P 500.")
+                        .font(DS.micro)
+                        .foregroundStyle(DS.inkTertiary)
+                    if let exclusionText {
+                        Text(verbatim: exclusionText)
+                            .font(DS.micro)
+                            .foregroundStyle(DS.inkTertiary)
+                    }
+                }
             }
         }
     }
@@ -1544,10 +1641,14 @@ private struct MoneyWeightedReturnCardView: View, Equatable {
     let decimals: Int
     let res: InvestmentEffectiveness.Result
     let totalHoldingsCount: Int
+    let selectedRange: XIRRRange
+    let isRangeAvailable: (XIRRRange) -> Bool
+    let onSelectRange: (XIRRRange) -> Void
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.decimals == rhs.decimals &&
         lhs.totalHoldingsCount == rhs.totalHoldingsCount &&
+        lhs.selectedRange == rhs.selectedRange &&
         lhs.res.portfolioXIRR == rhs.res.portfolioXIRR &&
         lhs.res.benchmarkXIRR == rhs.res.benchmarkXIRR &&
         lhs.res.excludedHoldingsCount == rhs.res.excludedHoldingsCount &&
@@ -1561,11 +1662,25 @@ private struct MoneyWeightedReturnCardView: View, Equatable {
         let pFormatted = pXIRR.map { String(format: "%+.\(decimals)f%%", $0) } ?? "—"
         let bFormatted = bXIRR.map { String(format: "%+.\(decimals)f%%", $0) } ?? "—"
 
-        return Card(
-            title: "Your Actual Return (XIRR)",
-            tooltip: "Money-weighted return (XIRR): Annualized actual return based on your cash flows, buy dates, and real cost, compared with investing the same capital at the same time in S&P 500."
-        ) {
+        return Card {
             VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 6) {
+                    SectionLabel("Your Actual Return (XIRR)")
+                    CardInfoButton(tooltip: "Money-weighted return (XIRR): Annualized actual return based on your cash flows, buy dates, and real cost, compared with investing the same capital at the same time in S&P 500.")
+                    Spacer()
+                    SegmentedRangePicker(
+                        options: XIRRRange.allCases,
+                        label: \.rawValue,
+                        selection: Binding(
+                            get: { selectedRange },
+                            set: { onSelectRange($0) }
+                        ),
+                        isOptionEnabled: isRangeAvailable,
+                        disabledHelp: { _ in "Portfolio history does not yet span this period" }
+                    )
+                }
+                .zIndex(10)
+
                 if res.isYoungerThan30Days {
                     HStack(spacing: 8) {
                         Image(systemName: "clock")
@@ -1576,7 +1691,7 @@ private struct MoneyWeightedReturnCardView: View, Equatable {
                             .foregroundStyle(DS.inkSecondary)
                     }
                     .padding(.vertical, 4)
-                } else if res.excludedHoldingsCount == totalHoldingsCount {
+                } else if res.portfolioXIRR == nil && res.excludedHoldingsCount >= totalHoldingsCount {
                     HStack(spacing: 8) {
                         Image(systemName: "calendar.badge.plus")
                             .font(.system(size: 13))
@@ -1628,7 +1743,7 @@ private struct MoneyWeightedReturnCardView: View, Equatable {
                     }
 
                     if res.excludedHoldingsCount > 0 {
-                        Text("\(res.excludedHoldingsCount) positions without a purchase date excluded.")
+                        Text("\(res.excludedHoldingsCount) position(s)/trade(s) missing dates or cost excluded.")
                             .font(DS.micro)
                             .foregroundStyle(DS.inkTertiary)
                     }
@@ -1636,7 +1751,7 @@ private struct MoneyWeightedReturnCardView: View, Equatable {
 
                 Divider().overlay(DS.hairline.opacity(0.5))
 
-                Text("Annualized, money-weighted, based on your actual buy dates and cost — excludes closed/sold positions.")
+                Text("Annualized, money-weighted, based on your actual buy/sell dates and real cost — includes open and closed positions.")
                     .font(DS.micro)
                     .foregroundStyle(DS.inkTertiary)
             }

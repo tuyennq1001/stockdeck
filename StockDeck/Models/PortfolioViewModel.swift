@@ -1,6 +1,14 @@
 import SwiftUI
 import Combine
 
+/// Selects which methodology Performance & Benchmark displays.
+enum BenchmarkMode: String, CaseIterable, Identifiable {
+    case twr = "TWR"
+    case backtest = "Backtest"
+
+    var id: String { rawValue }
+}
+
 /// Selects which value curve the Hero chart renders. Performance & Benchmark
 /// stays on the unified backtest series per project rules.
 enum HeroCurveMode: String, CaseIterable, Identifiable {
@@ -143,8 +151,26 @@ final class PortfolioViewModel {
     /// Performance & benchmark matrix — session-cached.
     private(set) var cachedPerformance: (portfolio: [PortfolioOverview.PerformancePeriod: Double?], spx: [PortfolioOverview.PerformancePeriod: Double?])? = nil
 
-    /// Money-weighted return — session-cached.
+    /// Transaction-based Time-Weighted Return — session-cached.
+    private(set) var cachedTWR: PortfolioTWR.Result? = nil
+
+    /// Money-weighted return — session-cached per timeframe (`1Y/3Y/5Y/10Y/All`).
     private(set) var moneyWeightedResult: InvestmentEffectiveness.Result? = nil
+    private(set) var moneyWeightedResults: [XIRRRange: InvestmentEffectiveness.Result] = [:]
+
+    var earliestXIRRDate: Date? {
+        let hDates = portfolios.flatMap(\.holdings).filter(\.hasKnownCostBasis).compactMap(\.purchaseDate)
+        let cDates = portfolios.flatMap(\.closedTrades).compactMap(\.buyDate)
+        return (hDates + cDates).min()
+    }
+
+    func isXIRRRangeAvailable(_ range: XIRRRange, now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        if range == .all { return true }
+        guard let start = range.startDate(from: now, calendar: calendar) else { return true }
+        guard let earliest = earliestXIRRDate else { return false }
+        let graceCutoff = start.addingTimeInterval(7 * 86400)
+        return earliest <= graceCutoff
+    }
     
     /// Cached display series per chart range, cleared on valuation update.
     @ObservationIgnored
@@ -349,6 +375,13 @@ final class PortfolioViewModel {
     }
 
     var symbols: [String] { Array(Set(portfolios.flatMap { $0.holdings.map(\.symbol) })).sorted() }
+
+    /// Canonical symbols appearing in `transactions` (including closed-out
+    /// positions so TWR can fetch their real historical prices).
+    var transactionSymbols: [String] {
+        let raw = portfolios.flatMap { $0.transactions.map(\.symbol) }
+        return Array(Set(raw.map(StockService.canonicalSymbol(for:)))).sorted()
+    }
 
     var earliestPurchaseDate: Date? {
         let dates = portfolios.flatMap { $0.holdings }.compactMap(\.purchaseDate)
@@ -940,17 +973,53 @@ final class PortfolioViewModel {
             inception: earliestPurchaseDate,
             periods: periods
         )
+
+        // Snapshot inputs for transaction-based TWR.
+        let twrPortfolios = portfolios.map {
+            PortfolioTWR.PortfolioInput(name: $0.name, holdings: $0.holdings, transactions: $0.transactions)
+        }
+        let allTwrSyms = Set(twrPortfolios.flatMap { p in
+            p.transactions.map { StockService.canonicalSymbol(for: $0.symbol) }
+                + p.holdings.map { StockService.canonicalSymbol(for: $0.symbol) }
+        })
+        var twrHistory: [String: [PricePoint]] = [:]
+        var twrCurrent: [String: Double] = [:]
+        var twrRates: [String: Double] = [:]
+        for sym in allTwrSyms {
+            let hist = stockService.priceHistory[sym] ?? stockService.priceHistoryMax[sym] ?? []
+            if !hist.isEmpty { twrHistory[sym] = hist }
+            if let q = stockService.quotes[sym] ?? stockService.quotes[sym.uppercased()], q.price.isFinite, q.price > 0 {
+                twrCurrent[sym] = q.price
+            }
+            let curr = stockService.detectedCurrency(for: sym)
+            twrRates[sym] = stockService.rate(from: curr, to: storageService.preferredCurrency)
+        }
+        let twrInputs = PortfolioTWR.Inputs(
+            portfolios: twrPortfolios,
+            historyBySymbol: twrHistory,
+            currentPriceBySymbol: twrCurrent,
+            rateBySymbol: twrRates,
+            periods: periods,
+            today: now
+        )
+
         performanceTask?.cancel()
         performanceGeneration &+= 1
         let generation = performanceGeneration
         let signpostID = PerformanceSignposts.begin("Portfolio Performance and XIRR inputs", itemCount: hs.count + spxHistory.count)
         performanceTask = Task { [weak self] in
-            let result = await Task.detached(priority: .utility) {
-                Self.computePerformance(snapshot)
+            let computed = await Task.detached(priority: .utility) { () -> (
+                perf: (portfolio: [PortfolioOverview.PerformancePeriod: Double?], spx: [PortfolioOverview.PerformancePeriod: Double?]),
+                twr: PortfolioTWR.Result
+            ) in
+                let perf = Self.computePerformance(snapshot)
+                let twr = PortfolioTWR.evaluate(twrInputs)
+                return (perf, twr)
             }.value
             PerformanceSignposts.end("Portfolio Performance and XIRR inputs", id: signpostID)
             guard let self, !Task.isCancelled, self.performanceGeneration == generation else { return }
-            self.cachedPerformance = result
+            self.cachedPerformance = computed.perf
+            self.cachedTWR = computed.twr
         }
     }
 
@@ -1123,23 +1192,32 @@ final class PortfolioViewModel {
     private func recomputeMoneyWeightedReturn() {
         guard let stockService = stockService else { return }
         let hs = portfolios.flatMap { $0.holdings }
+        let closed = portfolios.flatMap { $0.closedTrades }
         let holdingsFingerprint = hs.map {
             "\($0.symbol):\($0.quantity):\($0.avgPrice):\($0.effectiveLeverage):\($0.purchaseDate?.timeIntervalSince1970 ?? 0)"
         }.joined(separator: ";")
-        let fullKey = "\(scopeKey):\(holdingsFingerprint):h\(stockService.historyRevision):fx\(stockService.fxRevision)"
+        let closedFingerprint = closed.map {
+            "\($0.symbol):\($0.quantity):\($0.buyPrice):\($0.sellPrice):\($0.buyDate?.timeIntervalSince1970 ?? 0):\($0.sellDate?.timeIntervalSince1970 ?? 0)"
+        }.joined(separator: ";")
+        let fullKey = "\(scopeKey):\(holdingsFingerprint):c\(closedFingerprint):h\(stockService.historyRevision):fx\(stockService.fxRevision)"
 
-        let inputs = InvestmentEffectiveness.inputs(holdings: hs, stockService: stockService)
+        let inputs = InvestmentEffectiveness.inputs(holdings: hs, closedTrades: closed, stockService: stockService)
         moneyWeightedTask?.cancel()
         moneyWeightedGeneration &+= 1
         let generation = moneyWeightedGeneration
         moneyWeightedTask = Task { [weak self] in
-            let result = await Task.detached(priority: .utility) {
-                MoneyWeightedReturnCache.result(for: fullKey) {
-                    InvestmentEffectiveness.evaluate(inputs)
+            let byRange = await Task.detached(priority: .utility) { () -> [XIRRRange: InvestmentEffectiveness.Result] in
+                var out: [XIRRRange: InvestmentEffectiveness.Result] = [:]
+                for range in XIRRRange.allCases {
+                    out[range] = MoneyWeightedReturnCache.result(for: "\(fullKey):r\(range.rawValue)") {
+                        InvestmentEffectiveness.evaluate(inputs, range: range)
+                    }
                 }
+                return out
             }.value
             guard let self, !Task.isCancelled, self.moneyWeightedGeneration == generation else { return }
-            self.moneyWeightedResult = result
+            self.moneyWeightedResults = byRange
+            self.moneyWeightedResult = byRange[.all]
         }
     }
 

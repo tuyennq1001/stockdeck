@@ -388,6 +388,13 @@
 "Asset backtest: Simulates price performance of your current asset basket over each timeframe vs S&P 500, regardless of personal purchase dates. For your money-weighted return based on actual buy dates, see Your Actual Return (XIRR) below." = "Mô phỏng rổ tài sản: Đo lường biến động giá trong quá khứ của các mã bạn đang nắm giữ so với S&P 500, không phụ thuộc vào ngày mua thực tế. Để xem lợi nhuận thực tế theo dòng tiền, xem phần Lợi nhuận thực nhận (XIRR) bên dưới.";
 "Asset backtest — simulates past performance of your current asset basket vs S&P 500." = "Mô phỏng rổ tài sản — phản ánh biến động giá quá khứ của các tài sản hiện tại so với S&P 500.";
 "Timeline" = "Mốc thời gian";
+"TWR" = "TWR";
+"Backtest" = "Mô phỏng";
+"Time-weighted return (TWR): Links daily sub-period returns from your real transactions (including closed trades) while removing deposit/withdrawal timing effects. Uses current FX rates when historical FX is unavailable." = "Tỷ suất sinh lời theo trọng số thời gian (TWR): Liên kết lợi suất từng kỳ từ lịch sử giao dịch thực tế (bao gồm lệnh đã chốt), loại bỏ ảnh hưởng nạp/rút tiền. Dùng tỷ giá FX hiện tại khi thiếu FX lịch sử.";
+"Time-weighted return (TWR) from real transactions vs S&P 500 (uses current FX rates)." = "TWR tính từ giao dịch thực tế so với S&P 500 (dùng tỷ giá FX hiện tại).";
+"Excludes: %@" = "Chưa tính: %@";
+"Annualized, money-weighted, based on your actual buy/sell dates and real cost — includes open and closed positions." = "Quy năm theo dòng tiền, dựa trên ngày mua/bán và giá vốn thực tế — bao gồm cả vị thế đang mở và lệnh đã đóng.";
+"%lld position(s)/trade(s) missing dates or cost excluded." = "Đã loại trừ %lld vị thế/giao dịch thiếu ngày hoặc giá vốn.";
 "Simulated" = "Mô phỏng";
 "Actual" = "Thực tế";
 "Simulated backtest" = "Mô phỏng rổ hiện tại";

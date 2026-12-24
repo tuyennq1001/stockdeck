@@ -508,6 +508,16 @@ final class iCloudSyncService: ObservableObject {
             for (k, v) in rStyles { combined[k] = v }
             merged.portfolioPnlChartStyles = combined
         }
+        if let rBench = remote.portfolioBenchmarkModes {
+            var combined = merged.portfolioBenchmarkModes ?? [:]
+            for (k, v) in rBench { combined[k] = v }
+            merged.portfolioBenchmarkModes = combined
+        }
+        if let rXirr = remote.portfolioXIRRRanges {
+            var combined = merged.portfolioXIRRRanges ?? [:]
+            for (k, v) in rXirr { combined[k] = v }
+            merged.portfolioXIRRRanges = combined
+        }
         if let rSorts = remote.portfolioPositionSorts {
             var combined = merged.portfolioPositionSorts ?? [:]
             for (k, v) in rSorts { combined[k] = v }
