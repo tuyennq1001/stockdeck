@@ -59,4 +59,11 @@ final class PortfolioBackfillTests: XCTestCase {
         let series = PortfolioBackfill.series(holdings: holdings, historyBySymbol: history, rateBySymbol: ["A": 1])
         XCTAssertEqual(series.map(\.value), [1, 3])
     }
+
+    func testMissingHistoryHoldingExcludedWithoutZeroingCurve() {
+        let holdings = [h("A", qty: 10), Holding(symbol: "BNSOL", quantity: 5, avgPrice: .nan)]
+        let history = ["A": [PricePoint(date: day(1), close: 5), PricePoint(date: day(2), close: 6)]]
+        let series = PortfolioBackfill.series(holdings: holdings, historyBySymbol: history, rateBySymbol: ["A": 1, "BNSOL": 1])
+        XCTAssertEqual(series.map(\.value), [50, 60])
+    }
 }

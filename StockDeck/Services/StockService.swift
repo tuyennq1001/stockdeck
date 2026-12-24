@@ -2672,9 +2672,10 @@ class StockService: ObservableObject {
     private func loadPriceHistory(_ symbol: String) async {
         if isJapaneseMutualFund(symbol) {
             let points = await fetchJapaneseFundHistory(symbol: symbol)
-            guard !points.isEmpty, points.count >= (priceHistory[symbol]?.count ?? 0) else { return }
-            priceHistory[symbol] = points
-            watchlistHistory[symbol] = points
+            guard !points.isEmpty else { return }
+            let merged = Self.mergePriceHistory(existing: priceHistory[symbol] ?? [], incoming: points)
+            priceHistory[symbol] = merged
+            watchlistHistory[symbol] = merged
             priceHistoryFetchedAt[symbol] = Date()
             scheduleHistoryCacheSave()
             return
@@ -2815,8 +2816,9 @@ class StockService: ObservableObject {
 
         if isJapaneseMutualFund(symbol) {
             let points = await fetchJapaneseFundHistory(symbol: symbol)
-            guard !points.isEmpty, points.count >= (priceHistoryMax[symbol]?.count ?? 0) else { return }
-            priceHistoryMax[symbol] = points
+            guard !points.isEmpty else { return }
+            let merged = Self.mergePriceHistory(existing: priceHistoryMax[symbol] ?? [], incoming: points)
+            priceHistoryMax[symbol] = merged
             priceHistoryMaxAt[symbol] = Date()
             scheduleHistoryCacheSave()
             return
@@ -2910,8 +2912,9 @@ class StockService: ObservableObject {
 
         if isJapaneseMutualFund(symbol) {
             let points = await fetchJapaneseFundHistory(symbol: symbol)
-            guard !points.isEmpty, points.count >= (priceHistoryMax[symbol]?.count ?? 0) else { return }
-            priceHistoryMax[symbol] = points
+            guard !points.isEmpty else { return }
+            let merged = Self.mergePriceHistory(existing: priceHistoryMax[symbol] ?? [], incoming: points)
+            priceHistoryMax[symbol] = merged
             priceHistoryMaxAt[symbol] = Date()
             scheduleHistoryCacheSave()
             return
@@ -3990,6 +3993,27 @@ class StockService: ObservableObject {
             }
         }
         return []
+    }
+
+    /// Merges an incoming daily series into an existing cached series keyed by
+    /// calendar day (preferring incoming values on matching days). This keeps
+    /// rolling-window sources like Yahoo Japan mutual funds up to date even
+    /// when a newer 1-year window contains slightly fewer trading days than an
+    /// older cached window, while preserving older days outside the new window.
+    nonisolated static func mergePriceHistory(
+        existing: [PricePoint],
+        incoming: [PricePoint],
+        calendar: Calendar = .current
+    ) -> [PricePoint] {
+        var byDay: [Date: PricePoint] = [:]
+        byDay.reserveCapacity(existing.count + incoming.count)
+        for point in existing where point.close.isFinite && point.close > 0 {
+            byDay[calendar.startOfDay(for: point.date)] = point
+        }
+        for point in incoming where point.close.isFinite && point.close > 0 {
+            byDay[calendar.startOfDay(for: point.date)] = point
+        }
+        return byDay.values.sorted { $0.date < $1.date }
     }
 
     /// Parses the Yahoo Japan fund history table (`/quote/<code>/history`) into

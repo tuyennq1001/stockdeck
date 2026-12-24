@@ -138,6 +138,7 @@ enum DailyPnl {
             var value = 0.0
             var anyData = !(closedTradesByDay[day]?.isEmpty ?? true) || (day == todayStart && todaySummary != nil)
             for h in holdings {
+                guard h.hasKnownCostBasis else { continue }
                 let ownedFrom = h.purchaseDate ?? earliestKnownPurchase
                 if let ownedFrom, ownedFrom > end { continue }
                 guard let price = price(atDayStart: day, for: h.symbol) else { continue }
@@ -148,9 +149,7 @@ enum DailyPnl {
                 let pricePerUnit = price / scale
                 value += pricePerUnit * qty * lev * rate
                 anyData = true
-                if h.hasKnownCostBasis {
-                    pnl += ((pricePerUnit - h.avgPrice / scale) * qty * lev * rate)
-                }
+                pnl += ((pricePerUnit - h.avgPrice / scale) * qty * lev * rate)
             }
             cumulativePnl[day] = pnl
             cumulativeValue[day] = value
@@ -191,6 +190,7 @@ enum DailyPnl {
             let prevDay = index < keptDays.count - 1 ? keptDays[index + 1] : nil
             
             for h in holdings {
+                guard h.hasKnownCostBasis else { continue }
                 let ownedFrom = h.purchaseDate ?? earliestKnownPurchase
                 if let ownedFrom, ownedFrom > endOfDay(day) { continue }
                 
@@ -284,6 +284,81 @@ enum DailyPnl {
             out[0] = updatedToday
         } else {
             out.insert(updatedToday, at: 0)
+        }
+        return out
+    }
+}
+
+/// One chronological point on a period-cumulative P&L curve starting from 0 at
+/// the beginning of the selected Daily/Monthly window.
+struct CumulativePnlPoint: Identifiable, Equatable, Sendable {
+    let date: Date
+    let label: String
+    let cumulativeTotal: Double
+    let cumulativeRealized: Double
+    let cumulativeUnrealized: Double
+    let periodTotal: Double
+    let periodRealized: Double
+    let periodUnrealized: Double
+
+    var id: Date { date }
+}
+
+/// Accumulates newest-first `DailyPnlRow` or `MonthlyPnlRow` entries into
+/// oldest-first running totals starting from zero at the start of the window.
+enum CumulativePnl {
+    static func from(dailyRows: [DailyPnlRow]) -> [CumulativePnlPoint] {
+        guard !dailyRows.isEmpty else { return [] }
+        var runRealized = 0.0
+        var runUnrealized = 0.0
+        var out: [CumulativePnlPoint] = []
+        out.reserveCapacity(dailyRows.count)
+
+        for row in dailyRows.sorted(by: { $0.date < $1.date }) {
+            let pTotal = (row.pnl?.isFinite == true ? row.pnl : nil) ?? 0
+            let pRealized = (row.realizedPnl?.isFinite == true ? row.realizedPnl : nil) ?? 0
+            let pUnrealized = (row.unrealizedPnl?.isFinite == true ? row.unrealizedPnl : nil) ?? (pTotal - pRealized)
+            runRealized += pRealized
+            runUnrealized += pUnrealized
+            out.append(CumulativePnlPoint(
+                date: row.date,
+                label: row.label,
+                cumulativeTotal: runRealized + runUnrealized,
+                cumulativeRealized: runRealized,
+                cumulativeUnrealized: runUnrealized,
+                periodTotal: pRealized + pUnrealized,
+                periodRealized: pRealized,
+                periodUnrealized: pUnrealized
+            ))
+        }
+        return out
+    }
+
+    static func from(monthlyRows: [MonthlyPnlRow], calendar: Calendar = .current) -> [CumulativePnlPoint] {
+        guard !monthlyRows.isEmpty else { return [] }
+        var runRealized = 0.0
+        var runUnrealized = 0.0
+        var out: [CumulativePnlPoint] = []
+        out.reserveCapacity(monthlyRows.count)
+
+        for row in monthlyRows.sorted(by: { $0.monthStart < $1.monthStart }) {
+            let comps = calendar.dateComponents([.year, .month], from: row.monthStart)
+            let label = "\(comps.year ?? 0)/\(comps.month ?? 0)"
+            let pTotal = (row.pnl?.isFinite == true ? row.pnl : nil) ?? 0
+            let pRealized = (row.realizedPnl?.isFinite == true ? row.realizedPnl : nil) ?? 0
+            let pUnrealized = (row.unrealizedPnl?.isFinite == true ? row.unrealizedPnl : nil) ?? (pTotal - pRealized)
+            runRealized += pRealized
+            runUnrealized += pUnrealized
+            out.append(CumulativePnlPoint(
+                date: row.monthStart,
+                label: label,
+                cumulativeTotal: runRealized + runUnrealized,
+                cumulativeRealized: runRealized,
+                cumulativeUnrealized: runUnrealized,
+                periodTotal: pRealized + pUnrealized,
+                periodRealized: pRealized,
+                periodUnrealized: pUnrealized
+            ))
         }
         return out
     }

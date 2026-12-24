@@ -364,13 +364,13 @@ enum HoldingLotAggregation {
     }
 
     static func weightedAveragePrice(_ holdings: [Holding]) -> Double {
-        let totalAbsoluteQuantity = holdings.reduce(0) { $0 + abs($1.quantity) }
-        guard totalAbsoluteQuantity >= 1e-9 else { return 0 }
-        guard holdings.allSatisfy({ $0.hasKnownCostBasis }) else { return 0 }
-        let weightedCost = holdings.reduce(0) {
+        let knownHoldings = holdings.filter(\.hasKnownCostBasis)
+        let knownQuantity = knownHoldings.reduce(0) { $0 + abs($1.quantity) }
+        guard knownQuantity >= 1e-9 else { return 0 }
+        let weightedCost = knownHoldings.reduce(0) {
             $0 + abs($1.quantity) * $1.avgPrice
         }
-        return weightedCost / totalAbsoluteQuantity
+        return weightedCost / knownQuantity
     }
 }
 

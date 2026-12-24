@@ -962,7 +962,7 @@ struct SuperchartWorkspaceView: View {
                                 .foregroundStyle(DS.inkSecondary)
                         }
                         HStack {
-                            statRow("Giá vốn TB", value: "\(currSym)\(StorageService.formatNumber(avgCost, decimals: dec))")
+                            statRow("Giá vốn TB", value: avgCost > 0 ? "\(currSym)\(StorageService.formatNumber(avgCost, decimals: dec))" : "—")
                         }
                         HStack {
                             statRow("Giá trị", value: "\(currSym)\(StorageService.formatNumber(totalVal, decimals: dec))")

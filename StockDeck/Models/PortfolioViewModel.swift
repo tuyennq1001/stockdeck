@@ -1,6 +1,15 @@
 import SwiftUI
 import Combine
 
+/// Selects which value curve the Hero chart renders. Performance & Benchmark
+/// stays on the unified backtest series per project rules.
+enum HeroCurveMode: String, CaseIterable, Identifiable {
+    case snapshots = "Actual"
+    case backtest = "Simulated"
+
+    var id: String { rawValue }
+}
+
 /// Hero chart range — a pure UI filter over the value series.
 enum ChartRange: String, CaseIterable {
     case month = "1M", threeMonths = "3M", sixMonths = "6M", ytd = "YTD", year = "1Y", threeYears = "3Y", fiveYears = "5Y", sevenYears = "7Y", tenYears = "10Y", all = "All"
@@ -262,8 +271,71 @@ final class PortfolioViewModel {
     var totalCost: Double { valuationCache.totalCost }
     var totalPnl: Double { valuationCache.totalPnl }
     var totalPnlPercent: Double { valuationCache.totalPnlPercent }
+    var missingCostLotsCount: Int { valuationCache.missingCostLotsCount }
+    var missingCostValue: Double { valuationCache.missingCostValue }
     var dayChangeValue: Double { valuationCache.dayChangeValue }
     var dayChangePercent: Double { valuationCache.dayChangePercent }
+
+    /// Real recorded daily portfolio snapshots, summed only on dates where every
+    /// non-empty portfolio in the current scope has a snapshot (avoiding step
+    /// jumps when portfolios began tracking on different days).
+    /// Accepts an optional `storageServiceOverride` so Frame 1 renders before
+    /// `setup(...)` runs in `.task` without flashing Simulated -> Actual.
+    func snapshotSeries(
+        for chartRange: ChartRange,
+        storageServiceOverride: StorageService? = nil,
+        scopeOverride: PortfolioScope? = nil,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [ValuePoint] {
+        guard let storage = storageServiceOverride ?? self.storageService else { return [] }
+        let effectiveScope = scopeOverride ?? self.scope
+        let scopedPortfolios: [Portfolio] = {
+            switch effectiveScope {
+            case .all: return storage.portfolios
+            case .portfolio(let id): return storage.portfolios.filter { $0.id == id }
+            }
+        }()
+        let relevantPortfolios = scopedPortfolios.filter { !$0.holdings.isEmpty }
+        guard !relevantPortfolios.isEmpty else { return [] }
+
+        var byPortfolioDay: [[Date: Double]] = []
+        byPortfolioDay.reserveCapacity(relevantPortfolios.count)
+        for p in relevantPortfolios {
+            let log = storage.portfolioSnapshots[p.id.uuidString] ?? []
+            var dayMap: [Date: Double] = [:]
+            for snap in log where snap.totalValue.isFinite {
+                dayMap[calendar.startOfDay(for: snap.date)] = snap.totalValue
+            }
+            if dayMap.isEmpty { return [] }
+            byPortfolioDay.append(dayMap)
+        }
+
+        guard var commonDays = byPortfolioDay.first.map({ Set($0.keys) }) else { return [] }
+        for map in byPortfolioDay.dropFirst() {
+            commonDays.formIntersection(map.keys)
+        }
+        let sortedDays = commonDays.sorted()
+        guard !sortedDays.isEmpty else { return [] }
+
+        let cutoff: Date? = {
+            guard chartRange != .all else { return nil }
+            return chartRange.startDate(from: now, calendar: calendar).map { calendar.startOfDay(for: $0) }
+        }()
+        let filteredDays = cutoff.map { cut in sortedDays.filter { $0 >= cut } } ?? sortedDays
+        return filteredDays.map { day in
+            let sum = byPortfolioDay.reduce(0.0) { $0 + ($1[day] ?? 0) }
+            return ValuePoint(date: day, value: sum)
+        }
+    }
+
+    var earliestSnapshotDate: Date? {
+        snapshotSeries(for: .all).first?.date
+    }
+
+    var hasSnapshotCurve: Bool {
+        snapshotSeries(for: .all).count >= 2
+    }
 
     var secondaryCurrency: String { storageService?.secondaryCurrency ?? "" }
     var secondaryCurrencySymbol: String? { valuationCache.secondaryCurrencySymbol }
@@ -339,7 +411,8 @@ final class PortfolioViewModel {
                 totalQuantity: aggregate.totalQuantity, todayPnl: aggregate.todayPnl,
                 changePercent: aggregate.changePercent, extendedChangePercent: quote.extendedChangePercent,
                 nativeCurrencySymbol: aggregate.nativeCurrencySymbol, lotsCount: aggregate.lotsCount,
-                hasCostBasis: aggregate.hasCostBasis, isMarketActive: aggregate.isMarketActive, quote: quote
+                hasCostBasis: aggregate.hasCostBasis, missingCostLotsCount: aggregate.missingCostLotsCount,
+                isMarketActive: aggregate.isMarketActive, quote: quote
             )
             updated[symbol] = aggregate
             changed = true
@@ -382,6 +455,7 @@ final class PortfolioViewModel {
         let nativeCurrencySymbol: String
         let lotsCount: Int
         let hasCostBasis: Bool
+        let missingCostLotsCount: Int
         let isMarketActive: Bool
         let quote: StockQuote?
     }
@@ -391,6 +465,8 @@ final class PortfolioViewModel {
         let totalCost: Double
         let totalPnl: Double
         let totalPnlPercent: Double
+        let missingCostLotsCount: Int
+        let missingCostValue: Double
         let dayChangeValue: Double
         let dayChangePercent: Double
         let dayPreviousCloseValue: Double
@@ -412,7 +488,8 @@ final class PortfolioViewModel {
 
         static let empty = ValuationBundle(
             totalValue: 0, totalCost: 0, totalPnl: 0,
-            totalPnlPercent: 0, dayChangeValue: 0, dayChangePercent: 0,
+            totalPnlPercent: 0, missingCostLotsCount: 0, missingCostValue: 0,
+            dayChangeValue: 0, dayChangePercent: 0,
             dayPreviousCloseValue: 0, hasTodayLiveQuotes: false,
             secondaryTotalValue: nil, secondaryTotalPnl: nil,
             secondaryDayChangeValue: nil, secondaryCurrencySymbol: nil
@@ -518,11 +595,13 @@ final class PortfolioViewModel {
                                weightedCostSum: Double, costShares: Double,
                                totalQty: Double, todayPnl: Double, changePercent: Double,
                                extendedChangePercent: Double?, lotsCount: Int,
+                               missingCostLotsCount: Int,
                                isMarketActive: Bool, quote: StockQuote?, currency: String)
         var valued: [ValuedHolding] = []
         var todayInputs: [TodayPerformance.Input] = []
         var bySymbol: [String: Aggregate] = [:]
-        var missingCostSymbols = Set<String>()
+        var missingCostLotsCount = 0
+        var missingCostValue = 0.0
         var totalValue = 0.0
 
         for position in snapshot.positions {
@@ -538,19 +617,22 @@ final class PortfolioViewModel {
             totalValue += value
 
             let nativeValue = price.isFinite ? (price / scale) * quantity * leverage : 0
-            let nativeCost = holding.avgPrice.isFinite ? (holding.avgPrice / scale) * quantity * leverage : 0
+            let nativeCost = hasCost ? (holding.avgPrice / scale) * quantity * leverage : 0
             let nativePnl = hasCost && price.isFinite
                 ? ((price - holding.avgPrice) / scale) * quantity * leverage
                 : 0
             let symbol = StockService.canonicalSymbol(for: holding.symbol)
-            if !hasCost { missingCostSymbols.insert(symbol) }
+            if !hasCost {
+                missingCostLotsCount += 1
+                if value.isFinite { missingCostValue += value }
+            }
 
             var aggregate = bySymbol[symbol] ?? Aggregate(
                 value: 0, cost: 0, pnl: 0, nativeCost: 0, nativeValue: 0, nativePnl: 0,
                 weightedCostSum: 0, costShares: 0, totalQty: 0, todayPnl: 0,
                 changePercent: position.isMarketActive ? quote.changePercent : 0,
                 extendedChangePercent: position.isMarketActive ? quote.extendedChangePercent : nil,
-                lotsCount: 0, isMarketActive: position.isMarketActive, quote: quote,
+                lotsCount: 0, missingCostLotsCount: 0, isMarketActive: position.isMarketActive, quote: quote,
                 currency: position.currency
             )
             aggregate.value += value
@@ -562,6 +644,8 @@ final class PortfolioViewModel {
             if hasCost {
                 aggregate.weightedCostSum += holding.avgPrice * abs(quantity)
                 aggregate.costShares += abs(quantity)
+            } else {
+                aggregate.missingCostLotsCount += 1
             }
             aggregate.totalQty += quantity
             aggregate.todayPnl += position.isMarketActive ? (quote.change / scale) * quantity * leverage : 0
@@ -582,16 +666,6 @@ final class PortfolioViewModel {
             }
         }
 
-        for symbol in missingCostSymbols {
-            guard var aggregate = bySymbol[symbol] else { continue }
-            aggregate.cost = 0
-            aggregate.pnl = 0
-            aggregate.nativeCost = 0
-            aggregate.nativePnl = 0
-            aggregate.weightedCostSum = 0
-            aggregate.costShares = 0
-            bySymbol[symbol] = aggregate
-        }
         let totalCost = bySymbol.values.reduce(0) { $0 + $1.cost }
         let totalPnl = bySymbol.values.reduce(0) { $0 + $1.pnl }
         let pnlPercent = abs(totalCost) >= 0.01 ? totalPnl / abs(totalCost) * 100 : 0
@@ -599,7 +673,9 @@ final class PortfolioViewModel {
         let secondary = snapshot.secondaryRate.flatMap { $0 > 0 ? $0 : nil }
         let totals = ValuationBundle(
             totalValue: totalValue, totalCost: totalCost, totalPnl: totalPnl,
-            totalPnlPercent: pnlPercent, dayChangeValue: today.gain, dayChangePercent: today.percent,
+            totalPnlPercent: pnlPercent,
+            missingCostLotsCount: missingCostLotsCount, missingCostValue: missingCostValue,
+            dayChangeValue: today.gain, dayChangePercent: today.percent,
             dayPreviousCloseValue: today.previousCloseValue,
             hasTodayLiveQuotes: !todayInputs.isEmpty,
             secondaryTotalValue: secondary.map { totalValue * $0 },
@@ -621,7 +697,8 @@ final class PortfolioViewModel {
                 changePercent: data.changePercent,
                 extendedChangePercent: data.extendedChangePercent,
                 nativeCurrencySymbol: StorageService.currencySymbol(for: data.currency),
-                lotsCount: data.lotsCount, hasCostBasis: !missingCostSymbols.contains(symbol),
+                lotsCount: data.lotsCount, hasCostBasis: data.costShares > 0,
+                missingCostLotsCount: data.missingCostLotsCount,
                 isMarketActive: data.isMarketActive, quote: data.quote
             )
         }
@@ -861,7 +938,6 @@ final class PortfolioViewModel {
         let snapshot = PerformanceSnapshot(
             key: fullKey, positions: positions, spxHistory: spxHistory,
             inception: earliestPurchaseDate,
-            hasUndatedHoldings: hs.contains { $0.purchaseDate == nil },
             periods: periods
         )
         performanceTask?.cancel()
@@ -891,9 +967,12 @@ final class PortfolioViewModel {
         let positions: [PerformancePosition]
         let spxHistory: [PricePoint]
         let inception: Date?
-        let hasUndatedHoldings: Bool
         let periods: [(PortfolioOverview.PerformancePeriod, Date)]
     }
+
+    /// Minimum fraction of current portfolio market value that must have real
+    /// historical pricing at a period cutoff before a benchmark return is shown.
+    private nonisolated static let minimumHistoryCoverage = 0.95
 
     private nonisolated static func computePerformance(
         _ snapshot: PerformanceSnapshot
@@ -909,11 +988,14 @@ final class PortfolioViewModel {
             var benchmark: [PortfolioOverview.PerformancePeriod: Double?] = [:]
             for (period, cutoff) in snapshot.periods {
                 let graceCutoff = cutoff.addingTimeInterval(7 * 86400)
+                // Consistent with Hero range picker: when any holding carries a
+                // purchase date, do not show periods older than the earliest date.
                 let inceptionAllowsPeriod: Bool = {
-                    guard let inception = snapshot.inception, !snapshot.hasUndatedHoldings else { return true }
+                    guard let inception = snapshot.inception else { return true }
                     return inception <= graceCutoff
                 }()
-                var currentValue = 0.0
+                var totalCurrentValue = 0.0
+                var coveredCurrentValue = 0.0
                 var cutoffValue = 0.0
                 var hasValidCutoff = false
                 for item in (inceptionAllowsPeriod ? positions : []) {
@@ -929,25 +1011,25 @@ final class PortfolioViewModel {
 
                     let quantity = holding.quantity.isFinite ? holding.quantity : 0
                     let leverage = holding.effectiveLeverage.isFinite ? holding.effectiveLeverage : 1
-                    currentValue += (currentPrice / item.position.scale) * quantity * leverage * item.position.rate
-                    let baseline = item.points.last(where: { $0.date <= cutoff })
-                        ?? item.points.first(where: { $0.date <= graceCutoff })
-                    let cutoffPrice: Double
-                    if let baseline {
-                        cutoffPrice = baseline.close
-                        hasValidCutoff = true
-                    } else if let first = item.points.first {
-                        cutoffPrice = first.close
-                    } else if holding.avgPrice.isFinite && holding.avgPrice > 0 {
-                        cutoffPrice = holding.avgPrice
-                    } else {
-                        cutoffPrice = currentPrice
+                    let curVal = (currentPrice / item.position.scale) * quantity * leverage * item.position.rate
+                    totalCurrentValue += abs(curVal)
+
+                    // Require a real history point on/before cutoff (or within the
+                    // 7-day holiday grace window). Never fabricate using points.first
+                    // or dilute with a 0% fallback.
+                    guard let baseline = item.points.last(where: { $0.date <= cutoff })
+                        ?? item.points.first(where: { $0.date <= graceCutoff }) else {
+                        continue
                     }
-                    cutoffValue += (cutoffPrice / item.position.scale) * quantity * leverage * item.position.rate
+                    hasValidCutoff = true
+                    coveredCurrentValue += curVal
+                    cutoffValue += (baseline.close / item.position.scale) * quantity * leverage * item.position.rate
                 }
+                let coveredAbs = abs(coveredCurrentValue)
+                let coverageOk = totalCurrentValue > 1e-9 && (coveredAbs / totalCurrentValue) >= minimumHistoryCoverage
                 if inceptionAllowsPeriod && !snapshot.positions.isEmpty && hasValidCutoff
-                    && cutoffValue > 1e-9 && currentValue > 1e-9 {
-                    portfolio[period] = ((currentValue - cutoffValue) / cutoffValue) * 100
+                    && coverageOk && cutoffValue > 1e-9 && coveredCurrentValue > 1e-9 {
+                    portfolio[period] = ((coveredCurrentValue - cutoffValue) / cutoffValue) * 100
                 } else {
                     portfolio[period] = nil
                 }
@@ -971,13 +1053,14 @@ final class PortfolioViewModel {
         let cutoff = period.cutoffDate()
         let graceCutoff = cutoff.addingTimeInterval(7 * 86400)
 
-        // Only enforce inception limit if ALL holdings have known purchase dates
-        let hasUndatedHoldings = holdings.contains(where: { $0.purchaseDate == nil })
-        if let inception, !hasUndatedHoldings {
+        // Consistent with Hero range picker: when an inception date is known,
+        // hide periods that predate it (with the 7-day grace window).
+        if let inception {
             guard inception <= graceCutoff else { return nil }
         }
 
-        var currentTotalValue = 0.0
+        var totalCurrentValue = 0.0
+        var coveredCurrentValue = 0.0
         var cutoffTotalValue = 0.0
         var hasValidCutoffData = false
 
@@ -987,7 +1070,6 @@ final class PortfolioViewModel {
             let qty = h.quantity.isFinite ? h.quantity : 0
             let lev = h.effectiveLeverage.isFinite ? h.effectiveLeverage : 1
 
-            // Current price
             let liveQuote = stockService.quotes[h.symbol] ?? stockService.quotes[h.symbol.uppercased()]
             let rawCurrentPrice = liveQuote?.price ?? (h.avgPrice.isFinite && h.avgPrice > 0 ? h.avgPrice : nil)
 
@@ -1005,30 +1087,22 @@ final class PortfolioViewModel {
             }
 
             let curVal = (currPrice / scale) * qty * lev * rate
-            currentTotalValue += curVal
+            totalCurrentValue += abs(curVal)
 
-            // Cutoff price from daily price history (exact daily closes)
-            let baselinePoint = points.last(where: { $0.date <= cutoff })
-                ?? points.first(where: { $0.date <= graceCutoff })
-
-            let cutoffPrice: Double
-            if let base = baselinePoint {
-                cutoffPrice = base.close
-                hasValidCutoffData = true
-            } else if let firstPoint = points.first {
-                cutoffPrice = firstPoint.close
-            } else if h.avgPrice.isFinite && h.avgPrice > 0 {
-                cutoffPrice = h.avgPrice
-            } else {
-                cutoffPrice = currPrice
+            // Require a real history point at or before cutoff (or within 7-day grace window).
+            guard let baselinePoint = points.last(where: { $0.date <= cutoff })
+                ?? points.first(where: { $0.date <= graceCutoff }) else {
+                continue
             }
-
-            let cutVal = (cutoffPrice / scale) * qty * lev * rate
-            cutoffTotalValue += cutVal
+            hasValidCutoffData = true
+            coveredCurrentValue += curVal
+            cutoffTotalValue += (baselinePoint.close / scale) * qty * lev * rate
         }
 
-        guard hasValidCutoffData, cutoffTotalValue > 1e-9, currentTotalValue > 1e-9 else { return nil }
-        return ((currentTotalValue - cutoffTotalValue) / cutoffTotalValue) * 100
+        guard hasValidCutoffData, totalCurrentValue > 1e-9,
+              (abs(coveredCurrentValue) / totalCurrentValue) >= minimumHistoryCoverage,
+              cutoffTotalValue > 1e-9, coveredCurrentValue > 1e-9 else { return nil }
+        return ((coveredCurrentValue - cutoffTotalValue) / cutoffTotalValue) * 100
     }
 
     static func spxPerformance(for period: PortfolioOverview.PerformancePeriod,
@@ -1141,11 +1215,23 @@ final class PortfolioViewModel {
         for h in hs {
             histBySymbol[h.symbol] = stockService.priceHistory[h.symbol] ?? []
         }
+        let dayCount: Int
+        if let fixed = range.fixedDayCount {
+            dayCount = fixed
+        } else {
+            let earliestPurchase = (hs.compactMap(\.purchaseDate) + closed.compactMap(\.buyDate) + closed.compactMap(\.sellDate)).min()
+            let earliestHistory = histBySymbol.values.flatMap { $0 }.map(\.date).min()
+            let earliest = earliestPurchase ?? earliestHistory
+            let days = earliest.flatMap {
+                calendar.dateComponents([.day], from: calendar.startOfDay(for: $0), to: calendar.startOfDay(for: now)).day
+            } ?? 365
+            dayCount = min(max(days + 1, 30), 3650)
+        }
         let rateBySymbol = buildRateBySymbol(holdings: hs, closedTrades: closed, stockService: stockService)
         let snapshot = HistoricalRowsSnapshot(
             holdings: hs, closedTrades: closed, historyBySymbol: histBySymbol,
             rateBySymbol: rateBySymbol, todaySummary: valuationCache.todaySummary,
-            dayCount: range.dayCount, monthCount: 0, today: now, calendar: calendar
+            dayCount: dayCount, monthCount: 0, today: now, calendar: calendar
         )
         let generation = historicalRowsGeneration
         dailyPnlTasks[range] = Task { [weak self] in

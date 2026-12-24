@@ -255,5 +255,35 @@ final class JapaneseFundTests: XCTestCase {
         // Weighted average of 16,000 and 18,000 for equal quantities is 17,000
         XCTAssertEqual(aggregate?.avgPrice ?? 0, 17000.0, accuracy: 1e-4)
     }
+
+    func testMergePriceHistoryPreservesOlderDaysAndUpdatesNewerRollingWindow() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        func d(_ day: Int) -> Date {
+            cal.date(from: DateComponents(year: 2026, month: 1, day: day))!
+        }
+
+        let existing = [
+            PricePoint(date: d(1), close: 100),
+            PricePoint(date: d(2), close: 101),
+            PricePoint(date: d(3), close: 102),
+            PricePoint(date: d(4), close: 103),
+        ]
+        // Incoming rolling window has fewer points (3 < 4), updates day 4, and adds day 5 & 6.
+        let incoming = [
+            PricePoint(date: d(4), close: 103.5),
+            PricePoint(date: d(5), close: 104),
+            PricePoint(date: d(6), close: 105),
+        ]
+
+        let merged = StockService.mergePriceHistory(existing: existing, incoming: incoming, calendar: cal)
+        XCTAssertEqual(merged.map(\.date), [d(1), d(2), d(3), d(4), d(5), d(6)])
+        XCTAssertEqual(merged.map(\.close), [100, 101, 102, 103.5, 104, 105])
+    }
+
+    func testBNSOLIsRecognizedAsStandardCrypto() {
+        XCTAssertTrue(StorageService.isStandardCryptoSymbol("BNSOL"))
+        XCTAssertTrue(StorageService.isStandardCryptoSymbol("BNSOL-USD"))
+    }
 }
 

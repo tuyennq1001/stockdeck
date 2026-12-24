@@ -105,7 +105,7 @@ final class PortfolioPeriodChangeTests: XCTestCase {
     }
 
     @MainActor
-    func testPortfolioPerformanceWithUndatedHoldingsDoesNotBlockYTD() {
+    func testPortfolioPerformanceRespectsInceptionEvenWithUndatedHoldings() {
         let stockService = StockService.shared
         let now = Date()
         let cal = Calendar.current
@@ -122,18 +122,75 @@ final class PortfolioPeriodChangeTests: XCTestCase {
             currency: "USD"
         )
 
-        // Undated holding (synced balance)
         let holdings = [
             Holding(symbol: "TEST_BTC", quantity: 0.1, avgPrice: .nan, purchaseDate: nil)
         ]
-        // Even if inception is passed as a recent date, undated holdings allow YTD evaluation
-        let recentDate = now.addingTimeInterval(-30 * 86400)
-        let perf = PortfolioViewModel.portfolioPerformance(
-            for: .ytd, holdings: holdings, stockService: stockService, inception: recentDate
+        // When no inception date is known, YTD evaluates normally.
+        let perfNoInception = PortfolioViewModel.portfolioPerformance(
+            for: .ytd, holdings: holdings, stockService: stockService, inception: nil
         )
+        XCTAssertNotNil(perfNoInception)
+        XCTAssertEqual(perfNoInception ?? 0, 10.0, accuracy: 1e-4)
 
+        // When inception is more recent than the cutoff + 7d grace, stay consistent
+        // with the Hero range picker and return nil.
+        let recentDate = now.addingTimeInterval(-30 * 86400)
+        if let days = cal.dateComponents([.day], from: jan1, to: now).day, days > 40 {
+            let perfBlocked = PortfolioViewModel.portfolioPerformance(
+                for: .ytd, holdings: holdings, stockService: stockService, inception: recentDate
+            )
+            XCTAssertNil(perfBlocked)
+        }
+    }
+
+    @MainActor
+    func testPortfolioPerformanceRejectsInsufficientHistoryInsteadOfFirstPointFallback() {
+        let stockService = StockService.shared
+        let now = Date()
+        let sixMonthsAgo = Calendar.current.date(byAdding: .month, value: -6, to: now)!
+        stockService.priceHistory["TEST_SHORT_HIST"] = [
+            PricePoint(date: sixMonthsAgo, close: 100),
+            PricePoint(date: now, close: 150)
+        ]
+        stockService.quotes["TEST_SHORT_HIST"] = StockQuote(
+            symbol: "TEST_SHORT_HIST", name: "Short", price: 150, change: 0,
+            changePercent: 0, regularMarketPreviousClose: 150, currency: "USD"
+        )
+        let holdings = [Holding(symbol: "TEST_SHORT_HIST", quantity: 10, avgPrice: 100)]
+        // 5Y has no point on/before cutoff -> must return nil, never fall back to 6M ago.
+        XCTAssertNil(PortfolioViewModel.portfolioPerformance(
+            for: .y5, holdings: holdings, stockService: stockService, inception: nil
+        ))
+    }
+
+    @MainActor
+    func testPortfolioPerformanceExcludesMissingHistoryWithoutDilution() {
+        let stockService = StockService.shared
+        let now = Date()
+        let twoMonthsAgo = Calendar.current.date(byAdding: .month, value: -2, to: now)!
+        stockService.priceHistory["TEST_COV_OK"] = [
+            PricePoint(date: twoMonthsAgo, close: 100),
+            PricePoint(date: now, close: 120)
+        ]
+        stockService.quotes["TEST_COV_OK"] = StockQuote(
+            symbol: "TEST_COV_OK", name: "Covered", price: 120, change: 0,
+            changePercent: 0, regularMarketPreviousClose: 120, currency: "USD"
+        )
+        stockService.priceHistory["TEST_NO_HIST"] = []
+        stockService.quotes["TEST_NO_HIST"] = StockQuote(
+            symbol: "TEST_NO_HIST", name: "Missing", price: 10, change: 0,
+            changePercent: 0, regularMarketPreviousClose: 10, currency: "USD"
+        )
+        // Missing-history holding is ~1% of total value (>= 95% coverage) -> excluded cleanly -> +20%
+        let holdings = [
+            Holding(symbol: "TEST_COV_OK", quantity: 100, avgPrice: 100),
+            Holding(symbol: "TEST_NO_HIST", quantity: 10, avgPrice: .nan)
+        ]
+        let perf = PortfolioViewModel.portfolioPerformance(
+            for: .m1, holdings: holdings, stockService: stockService, inception: nil
+        )
         XCTAssertNotNil(perf)
-        XCTAssertEqual(perf ?? 0, 10.0, accuracy: 1e-4)
+        XCTAssertEqual(perf ?? 0, 20.0, accuracy: 1e-4)
     }
 
     @MainActor

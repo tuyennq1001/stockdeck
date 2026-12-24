@@ -388,6 +388,14 @@
 "Asset backtest: Simulates price performance of your current asset basket over each timeframe vs S&P 500, regardless of personal purchase dates. For your money-weighted return based on actual buy dates, see Your Actual Return (XIRR) below." = "Mô phỏng rổ tài sản: Đo lường biến động giá trong quá khứ của các mã bạn đang nắm giữ so với S&P 500, không phụ thuộc vào ngày mua thực tế. Để xem lợi nhuận thực tế theo dòng tiền, xem phần Lợi nhuận thực nhận (XIRR) bên dưới.";
 "Asset backtest — simulates past performance of your current asset basket vs S&P 500." = "Mô phỏng rổ tài sản — phản ánh biến động giá quá khứ của các tài sản hiện tại so với S&P 500.";
 "Timeline" = "Mốc thời gian";
+"Simulated" = "Mô phỏng";
+"Actual" = "Thực tế";
+"Simulated backtest" = "Mô phỏng rổ hiện tại";
+"Actual balance" = "Số dư thực tế";
+"Actual since %@" = "Thực tế từ %@";
+"%lld no cost" = "%lld thiếu giá vốn";
+"Simulates past value assuming today's holdings were held over the whole period using historical closing prices (not actual past account balance)." = "Mô phỏng giá trị quá khứ với giả định bạn giữ nguyên rổ tài sản hiện tại theo giá đóng cửa lịch sử (không phải số dư tài khoản thực tế trước đây).";
+"Actual daily recorded account value snapshots, including deposits and withdrawals." = "Số dư tài khoản thực tế được ghi nhận theo ngày, bao gồm cả biến động nạp/rút tiền.";
 
 /* Actual Return (XIRR) */
 "Your Actual Return (XIRR)" = "Lợi nhuận thực nhận (XIRR)";
@@ -416,6 +424,13 @@
 "• Paper:" = "• Chưa chốt:";
 "Daily PnL from real cost basis × price history + closed trades — adding cash or positions doesn't inflate PnL." = "Lãi/lỗ ngày từ giá vốn thực tế × giá lịch sử + giao dịch đã chốt — nạp tiền hay thêm vị thế không làm sai lệch lãi/lỗ.";
 "Real cost basis × price history + closed trades — adding cash or positions doesn't inflate PnL." = "Giá vốn thực tế × giá lịch sử + giao dịch đã chốt — nạp tiền hay thêm vị thế không làm sai lệch lãi/lỗ.";
+"Bars" = "Cột";
+"Cumulative" = "Lũy kế";
+"Period P&L bars for each day or month." = "Biểu đồ cột lãi/lỗ riêng cho từng ngày hoặc tháng.";
+"Running total P&L starting from 0 at the start of the selected range, split into realized and unrealized." = "Tổng lãi/lỗ cộng dồn bắt đầu từ 0 ở đầu khoảng thời gian chọn, tách riêng phần đã chốt và chưa chốt.";
+"Cumulative PnL starts at 0 at the beginning of the selected range (realized solid, unrealized soft, line shows net total)." = "Lãi/lỗ lũy kế bắt đầu từ 0 ở đầu kỳ đã chọn (đã chốt đậm, chưa chốt nhạt, đường nối thể hiện tổng ròng).";
+"Cumulative PnL starts at 0 at the beginning of the selected range (area/line shows net total; dashed line shows realized)." = "Lãi/lỗ lũy kế bắt đầu từ 0 ở đầu kỳ đã chọn (đường/vùng thể hiện tổng ròng; đường nét đứt là phần đã chốt).";
+"This period:" = "Trong kỳ:";
 
 /* Positions & Columns */
 "Positions" = "Vị thế";

@@ -1155,6 +1155,9 @@ private struct PortfolioMetricsRow<Menu: View>: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .frame(width: PortfolioCol.cost, alignment: .trailing)
+                .help(aggregate.missingCostLotsCount > 0
+                    ? "Excludes \(aggregate.missingCostLotsCount) lot(s) missing cost basis"
+                    : "")
             } else {
                 Text("—")
                     .font(metricFont)
@@ -1287,6 +1290,9 @@ private struct PortfolioMetricsRow<Menu: View>: View {
                 }
             }
             .frame(width: PortfolioCol.totalPnl, alignment: .trailing)
+            .help(aggregate.hasCostBasis && aggregate.missingCostLotsCount > 0
+                ? "Excludes \(aggregate.missingCostLotsCount) lot(s) missing cost basis"
+                : "")
 
         case .todayPnl:
             Text(StorageService.formatCompactAmount(
