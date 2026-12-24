@@ -6,24 +6,24 @@
         <description>StockDeck update feed</description>
         <language>en</language>
         <item>
-            <title>Version 1.1.34</title>
-            <pubDate>Thu, 24 Dec 2026 21:31:57 +0900</pubDate>
-            <sparkle:version>37</sparkle:version>
-            <sparkle:shortVersionString>1.1.34</sparkle:shortVersionString>
+            <title>Version 1.1.35</title>
+            <pubDate>Fri, 25 Dec 2026 06:52:37 +0900</pubDate>
+            <sparkle:version>38</sparkle:version>
+            <sparkle:shortVersionString>1.1.35</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <description><![CDATA[
-<h2>What's New in StockDeck 1.1.34</h2>
+<h2>What's New in StockDeck 1.1.35</h2>
 <ul>
-    <li><strong>Time-Weighted Return (TWR) Benchmark Mode:</strong> Added a transaction-based daily-linked <em>TWR</em> engine alongside <em>Backtest</em> inside the Performance &amp; Benchmark card, with a persistent per-portfolio <em>TWR | Backtest</em> toggle, same-day internal transfer netting, and transparent exclusion captions.</li>
-    <li><strong>Period XIRR Selector &amp; Closed Trades Support:</strong> <em>Your Actual Return (XIRR)</em> now includes realized cash flows from closed positions and lets you inspect annualized money-weighted returns across <strong>1Y, 3Y, 5Y, 10Y, and All</strong> horizons (persisted per portfolio and synced via iCloud).</li>
-    <li><strong>Daily S&amp;P 500 Benchmark Precision:</strong> XIRR benchmark comparisons now prioritize daily <code>^GSPC</code> closes over monthly history points within the 10-year window while retaining long-term history for older positions.</li>
-    <li><strong>International Exchange Currency Detection:</strong> Added automatic currency fallbacks for international exchange suffixes (<code>.HK</code> &rarr; <code>HKD</code>, <code>.L</code> &rarr; <code>GBP</code>, <code>.TO</code>/<code>.V</code> &rarr; <code>CAD</code>, <code>.AX</code> &rarr; <code>AUD</code>, <code>.SI</code> &rarr; <code>SGD</code>, <code>.KS</code>/<code>.KQ</code> &rarr; <code>KRW</code>, <code>.SW</code> &rarr; <code>CHF</code>, and European <code>EUR</code> exchanges) when live quotes are absent, ensuring accurate realized P&amp;L and XIRR conversion for closed international trades.</li>
+    <li><strong>Move Position Between Portfolios:</strong> Added a <em>Move Position to Portfolio…</em> workflow that moves all active lots of a symbol from one editable portfolio to another while keeping each lot's original purchase date, cost basis, leverage, and account intact (even when the destination already holds the same symbol).</li>
+    <li><strong>Automatic Transfer Ledger Records:</strong> Moving a position automatically records a matching <code>TRANSFER_OUT</code> / <code>TRANSFER_IN</code> transaction pair using the total quantity, today's date, and the regular-session close price (falling back to weighted average cost or <code>0</code> when unavailable), scaled by <code>10,000</code> for Japanese mutual funds to keep TWR consistent.</li>
+    <li><strong>Unified Entry Points &amp; Confirmation Sheet:</strong> Available inside any single editable portfolio scope (hidden in <em>All Portfolios</em>) across the desktop Positions context menu (including multi-lot positions), the <em>Holding Detail</em> header, and the menu bar popover context menu via a new confirmation sheet with duplicate-symbol and TWR history warnings.</li>
+    <li><strong>Read-Only Portfolio Guards:</strong> Both <code>movePosition</code> and <code>moveHolding</code> now safely block moves involving read-only (Binance) portfolios or identical source/destination portfolios.</li>
 </ul>
             ]]></description>
-            <enclosure url="https://github.com/tuyennq1001/stockdeck/releases/download/v1.1.34/StockDeck.zip"
+            <enclosure url="https://github.com/tuyennq1001/stockdeck/releases/download/v1.1.35/StockDeck.zip"
                        type="application/octet-stream"
-                       sparkle:edSignature="7+Nwsf8GmvjDj7ZD2DmIkzJynkfB2h+GMo4CfpSdV/zAhs6BjOBlG3FVBONNt1jZwF9zNNoqFJnqU3O0PvM6Aw=="
-                       length="11528717"/>
+                       sparkle:edSignature="ZQNwiIwmMATSQtgRmf3qklZBcPX661EQCkqB9z9JIbA6Iwf2tsSHGPQObV0FSAVKzLNodAW9pA5p2nJ219l/DQ=="
+                       length="11587374"/>
         </item>
     </channel>
 </rss>
